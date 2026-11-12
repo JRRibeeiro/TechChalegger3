@@ -9,6 +9,9 @@ import boto3
 from botocore.exceptions import NoCredentialsError, ClientError
 from flask import Flask, jsonify
 from dotenv import load_dotenv
+from opentelemetry import propagate, trace
+from opentelemetry.instrumentation.utils import suppress_instrumentation
+from opentelemetry.trace import SpanKind, Status, StatusCode
 
 # Configura o logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -25,6 +28,14 @@ DYNAMODB_TABLE_NAME = os.getenv("AWS_DYNAMODB_TABLE")
 if not all([AWS_REGION, SQS_QUEUE_URL, DYNAMODB_TABLE_NAME]):
     log.critical("Erro: AWS_REGION, AWS_SQS_URL, e AWS_DYNAMODB_TABLE devem ser definidos.")
     sys.exit(1)
+
+# --- OpenTelemetry ---
+# O Flask e o boto3 são instrumentados automaticamente pelo
+# opentelemetry-instrument (ver Dockerfile). O que fica aqui é a parte que
+# nenhuma instrumentação automática faz: continuar o trace que veio do
+# evaluation-service pela fila SQS.
+tracer = trace.get_tracer("analytics-service")
+SQS_QUEUE_NAME = SQS_QUEUE_URL.rstrip("/").split("/")[-1]
 
 # --- Clientes Boto3 ---
 # Criamos a sessão uma vez
@@ -74,28 +85,67 @@ def process_message(message):
             QueueUrl=SQS_QUEUE_URL,
             ReceiptHandle=message['ReceiptHandle']
         )
+        return True
         
     except json.JSONDecodeError:
         log.error(f"Erro ao decodificar JSON da mensagem ID: {message['MessageId']}")
         # Não deleta a mensagem, pode ser uma "poison pill"
+        return False
     except ClientError as e:
         log.error(f"Erro do Boto3 (DynamoDB ou SQS) ao processar {message['MessageId']}: {e}")
         # Não deleta a mensagem, tenta novamente
+        return False
     except Exception as e:
         log.error(f"Erro inesperado ao processar {message['MessageId']}: {e}")
         # Não deleta a mensagem, tenta novamente
+        return False
+
+def process_message_traced(message):
+    """ Processa a mensagem dentro de um span CONSUMER ligado ao trace de origem.
+
+    O evaluation-service gravou o traceparent nos atributos da mensagem.
+    Extraindo esse contexto, o span abaixo vira filho do span de publicação,
+    e o trace distribuído atravessa a fila: evaluation -> SQS -> analytics.
+    """
+    carrier = {
+        key: attr.get("StringValue")
+        for key, attr in message.get("MessageAttributes", {}).items()
+        if attr.get("DataType") == "String"
+    }
+    parent = propagate.extract(carrier)
+    with tracer.start_as_current_span(
+        f"{SQS_QUEUE_NAME} process",
+        context=parent,
+        kind=SpanKind.CONSUMER,
+        attributes={
+            "messaging.system": "aws_sqs",
+            "messaging.destination.name": SQS_QUEUE_NAME,
+            "messaging.operation.type": "process",
+            "messaging.message.id": message.get("MessageId", ""),
+        },
+    ) as span:
+        ok = process_message(message)
+        if not ok:
+            span.set_status(Status(StatusCode.ERROR, "falha ao processar a mensagem"))
+
 
 def sqs_worker_loop():
     """ Loop principal do worker que ouve a fila SQS """
     log.info("Iniciando o worker SQS...")
     while True:
         try:
-            # Long-polling: espera até 20s por mensagens
-            response = sqs_client.receive_message(
-                QueueUrl=SQS_QUEUE_URL,
-                MaxNumberOfMessages=10,  # Processa em lotes de até 10
-                WaitTimeSeconds=20
-            )
+            # Long-polling: espera até 20s por mensagens.
+            # O suppress_instrumentation evita um span a cada 20s de espera
+            # vazia, que só faria ruído no APM.
+            # MessageAttributeNames=['All'] traz o traceparent que o
+            # evaluation-service colocou na mensagem.
+            with suppress_instrumentation():
+                response = sqs_client.receive_message(
+                    QueueUrl=SQS_QUEUE_URL,
+                    MaxNumberOfMessages=10,  # Processa em lotes de até 10
+                    WaitTimeSeconds=20,
+                    MessageAttributeNames=['All']
+                )
             
             messages = response.get('Messages', [])
             if not messages:
@@ -105,7 +155,7 @@ def sqs_worker_loop():
             log.info(f"Recebidas {len(messages)} mensagens.")
             
             for message in messages:
-                process_message(message)
+                process_message_traced(message)
                 
         except ClientError as e:
             log.error(f"Erro do Boto3 no loop principal do SQS: {e}")

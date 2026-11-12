@@ -8,4 +8,7 @@ COPY --from=builder /install /usr/local
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 COPY . .
 EXPOSE 8002
-CMD ["gunicorn", "--bind", "0.0.0.0:8002", "app:app"]
+# Fase 4: o opentelemetry-instrument carrega a instrumentação automática
+# antes do gunicorn importar o app. Endpoint, nome do serviço e exportadores
+# vêm das variáveis OTEL_* definidas no deployment (repositório de GitOps).
+CMD ["opentelemetry-instrument", "gunicorn", "--bind", "0.0.0.0:8002", "app:app"]

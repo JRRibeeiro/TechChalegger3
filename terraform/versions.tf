@@ -16,7 +16,7 @@ provider "aws" {
     tags = {
       Project   = var.project
       ManagedBy = "terraform"
-      Phase     = "3"
+      Phase     = "4"
     }
   }
 }

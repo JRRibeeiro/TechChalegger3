@@ -1,4 +1,4 @@
-# MULTI-STAGE — o único dos 5 que ainda era single-stage (os outros 4 já
+# MULTI-STAGE - o único dos 5 que ainda era single-stage (os outros 4 já
 # estavam corretos). Mesmo padrão do evaluation-service. Imagem final cai
 # de ~300MB+ (golang:1.24-alpine com toolchain) pra ~15-20MB.
 FROM golang:1.24-alpine AS builder

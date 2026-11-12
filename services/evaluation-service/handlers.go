@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
-	"log"
+	"errors"
 	"net/http"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 type EvaluationResponse struct {
@@ -19,6 +22,7 @@ func (a *App) healthHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) evaluationHandler(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	w.Header().Set("Content-Type", "application/json")
 
 	// 1. Parsear os query parameters
@@ -31,22 +35,27 @@ func (a *App) evaluationHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Obter a decisão (lógica de cache/serviço está em evaluator.go)
-	result, err := a.getDecision(userID, flagName)
+	result, cache, err := a.getDecision(ctx, userID, flagName)
 	if err != nil {
 		// Se o erro for "não encontrado", retornamos 'false' (comportamento seguro)
-		if _, ok := err.(*NotFoundError); ok {
+		var notFound *NotFoundError
+		if errors.As(err, &notFound) {
 			result = false
 		} else {
-			// Outros erros (serviços offline, etc)
-			log.Printf("Erro ao avaliar flag '%s': %v", flagName, err)
+			// Outros erros (serviços offline, etc). O erro fica registrado no
+			// span, então o APM mostra exatamente em qual chamada ele nasceu.
+			trace.SpanFromContext(ctx).RecordError(err)
+			logCtx(ctx, "ERRO ao avaliar flag '%s': %v", flagName, err)
 			http.Error(w, `{"error": "Erro interno ao avaliar a flag"}`, http.StatusBadGateway)
 			return
 		}
 	}
+	recordEvaluation(ctx, cache, result)
 
 	// 3. Enviar evento para SQS (assincronamente)
-	// Isso não bloqueia a resposta para o cliente.
-	go a.sendEvaluationEvent(userID, flagName, result)
+	// Isso não bloqueia a resposta para o cliente. O WithoutCancel mantém o
+	// trace da requisição, mas não é cancelado quando a resposta termina.
+	go a.sendEvaluationEvent(context.WithoutCancel(ctx), userID, flagName, result)
 
 	// 4. Retornar a resposta
 	w.WriteHeader(http.StatusOK)

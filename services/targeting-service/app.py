@@ -48,6 +48,13 @@ def require_auth(f):
             validate_url = f"{AUTH_SERVICE_URL}/validate"
             response = requests.get(validate_url, headers={"Authorization": auth_header}, timeout=3)
             
+            if response.status_code >= 500:
+                # O auth-service falhou (5xx). Até a Fase 3 isto virava 401
+                # "chave inválida" e escondia a pane; agora é 503, que é o que
+                # de fato aconteceu. O trace mostra a origem no auth-service.
+                log.error(f"auth-service com falha ao validar a chave (status: {response.status_code})")
+                return jsonify({"error": "Serviço de autenticação com falha"}), 503
+
             if response.status_code != 200:
                 log.warning(f"Falha na validação da chave (status: {response.status_code})")
                 return jsonify({"error": "Chave de API inválida"}), 401

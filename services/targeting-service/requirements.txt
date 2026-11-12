@@ -4,3 +4,17 @@ psycopg2-binary==2.9.9
 requests==2.31.0
 python-dotenv==1.0.0
 Werkzeug==2.2.3
+
+# --- OpenTelemetry (Fase 4) ---
+# Instrumentação automática: o Dockerfile sobe o gunicorn através do
+# opentelemetry-instrument, que liga Flask, requests, psycopg2 e logging
+# sem mudar o código da aplicação. Versões fixas para o build ser
+# reproduzível e o Trivy analisar exatamente o que vai para a imagem.
+opentelemetry-api==1.45.0
+opentelemetry-sdk==1.45.0
+opentelemetry-distro==0.66b0
+opentelemetry-exporter-otlp-proto-http==1.45.0
+opentelemetry-instrumentation-flask==0.66b0
+opentelemetry-instrumentation-requests==0.66b0
+opentelemetry-instrumentation-psycopg2==0.66b0
+opentelemetry-instrumentation-logging==0.66b0

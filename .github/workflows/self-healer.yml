@@ -1,0 +1,21 @@
+name: self-healer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/self-healer/**'
+      - '.github/workflows/self-healer.yml'
+      - '.github/workflows/ci-reusable.yml'
+  pull_request:
+    paths:
+      - 'services/self-healer/**'
+  workflow_dispatch:
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci-reusable.yml
+    with:
+      service: self-healer
+      language: python
+    secrets: inherit

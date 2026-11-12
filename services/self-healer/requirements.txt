@@ -1,0 +1,13 @@
+Flask==3.1.3
+gunicorn==26.2.0
+requests==2.34.2
+
+# OpenTelemetry: até a automação de correção é observável (traces das
+# chamadas à API do Kubernetes, ao Discord e ao PagerDuty).
+opentelemetry-api==1.45.0
+opentelemetry-sdk==1.45.0
+opentelemetry-distro==0.66b0
+opentelemetry-exporter-otlp-proto-http==1.45.0
+opentelemetry-instrumentation-flask==0.66b0
+opentelemetry-instrumentation-requests==0.66b0
+opentelemetry-instrumentation-logging==0.66b0

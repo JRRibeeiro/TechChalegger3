@@ -1,16 +1,23 @@
 package main
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io/ioutil"
-	"log"
+	"io"
 	"net/http"
 	"os"
 	"sync"
 	"time"
+
+	"github.com/go-redis/redis/v8"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -18,53 +25,102 @@ const (
 	CACHE_TTL = 30 * time.Second
 )
 
-// getDecision é o wrapper principal
-func (a *App) getDecision(userID, flagName string) (bool, error) {
+// getDecision é o wrapper principal. Devolve também se veio do cache
+// ("hit") ou dos serviços ("miss"), usado na métrica de avaliações.
+func (a *App) getDecision(ctx context.Context, userID, flagName string) (bool, string, error) {
 	// 1. Obter os dados da flag (do cache ou dos serviços)
-	info, err := a.getCombinedFlagInfo(flagName)
+	info, cache, err := a.getCombinedFlagInfo(ctx, flagName)
 	if err != nil {
-		return false, err
+		return false, cache, err
 	}
 
 	// 2. Executar a lógica de avaliação
-	return a.runEvaluationLogic(info, userID), nil
+	return a.runEvaluationLogic(ctx, info, userID), cache, nil
 }
 
 // getCombinedFlagInfo busca os dados no Redis, com fallback para os microsserviços
-func (a *App) getCombinedFlagInfo(flagName string) (*CombinedFlagInfo, error) {
+func (a *App) getCombinedFlagInfo(ctx context.Context, flagName string) (*CombinedFlagInfo, string, error) {
 	cacheKey := fmt.Sprintf("flag_info:%s", flagName)
 
 	// 1. Tentar buscar do Cache (Redis)
-	val, err := a.RedisClient.Get(ctx, cacheKey).Result()
+	val, err := a.redisGet(ctx, cacheKey)
 	if err == nil {
 		// Cache HIT
 		var info CombinedFlagInfo
 		if err := json.Unmarshal([]byte(val), &info); err == nil {
-			log.Printf("Cache HIT para flag '%s'", flagName)
-			return &info, nil
+			logCtx(ctx, "Cache HIT para flag '%s'", flagName)
+			return &info, "hit", nil
 		}
 		// Se o unmarshal falhar, trata como cache miss
-		log.Printf("Erro ao desserializar cache para flag '%s': %v", flagName, err)
+		logCtx(ctx, "Erro ao desserializar cache para flag '%s': %v", flagName, err)
 	}
 
-	log.Printf("Cache MISS para flag '%s'", flagName)
+	logCtx(ctx, "Cache MISS para flag '%s'", flagName)
 	// 2. Cache MISS - Buscar dos serviços
-	info, err := a.fetchFromServices(flagName)
+	info, err := a.fetchFromServices(ctx, flagName)
 	if err != nil {
-		return nil, err
+		return nil, "miss", err
 	}
 
 	// 3. Salvar no Cache
-	jsonData, err := json.Marshal(info)
-	if err == nil {
-		a.RedisClient.Set(ctx, cacheKey, jsonData, CACHE_TTL).Err()
+	if jsonData, err := json.Marshal(info); err == nil {
+		a.redisSet(ctx, cacheKey, jsonData, CACHE_TTL)
 	}
 
-	return info, nil
+	return info, "miss", nil
+}
+
+// --- Redis (instrumentação manual) ---
+//
+// O cliente go-redis v8 não traz instrumentação OpenTelemetry pronta para
+// esta versão, então os spans são abertos à mão. Com eles o trace mostra
+// quanto tempo cada consulta ao cache levou, e o APM desenha o Redis no
+// service map.
+
+func (a *App) startRedisSpan(ctx context.Context, operation string) (context.Context, trace.Span) {
+	return tracer.Start(ctx, "redis "+operation,
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(
+			semconv.DBSystemNameRedis,
+			attribute.String("db.system", "redis"), // nome antigo, ainda lido por alguns APMs
+			semconv.DBOperationName(operation),
+			semconv.ServerAddress(a.redisHost),
+			semconv.ServerPort(a.redisPort),
+		),
+	)
+}
+
+func (a *App) redisGet(ctx context.Context, key string) (string, error) {
+	ctx, span := a.startRedisSpan(ctx, "GET")
+	defer span.End()
+
+	val, err := a.RedisClient.Get(ctx, key).Result()
+	switch {
+	case errors.Is(err, redis.Nil):
+		span.SetAttributes(attribute.Bool("cache.hit", false))
+	case err != nil:
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "falha ao consultar o Redis")
+		logCtx(ctx, "Aviso: falha ao consultar o Redis: %v", err)
+	default:
+		span.SetAttributes(attribute.Bool("cache.hit", true))
+	}
+	return val, err
+}
+
+func (a *App) redisSet(ctx context.Context, key string, value []byte, ttl time.Duration) {
+	ctx, span := a.startRedisSpan(ctx, "SET")
+	defer span.End()
+
+	if err := a.RedisClient.Set(ctx, key, value, ttl).Err(); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "falha ao gravar no Redis")
+		logCtx(ctx, "Aviso: não foi possível gravar o cache: %v", err)
+	}
 }
 
 // fetchFromServices busca dados do flag-service e targeting-service concorrentemente
-func (a *App) fetchFromServices(flagName string) (*CombinedFlagInfo, error) {
+func (a *App) fetchFromServices(ctx context.Context, flagName string) (*CombinedFlagInfo, error) {
 	var wg sync.WaitGroup
 	wg.Add(2)
 
@@ -75,13 +131,13 @@ func (a *App) fetchFromServices(flagName string) (*CombinedFlagInfo, error) {
 	// Goroutine 1: Buscar do flag-service
 	go func() {
 		defer wg.Done()
-		flagInfo, flagErr = a.fetchFlag(flagName)
+		flagInfo, flagErr = a.fetchFlag(ctx, flagName)
 	}()
 
 	// Goroutine 2: Buscar do targeting-service
 	go func() {
 		defer wg.Done()
-		ruleInfo, ruleErr = a.fetchRule(flagName)
+		ruleInfo, ruleErr = a.fetchRule(ctx, flagName)
 	}()
 
 	wg.Wait()
@@ -90,7 +146,7 @@ func (a *App) fetchFromServices(flagName string) (*CombinedFlagInfo, error) {
 		return nil, flagErr
 	}
 	if ruleErr != nil {
-		log.Printf("Aviso: Nenhuma regra de segmentação encontrada para '%s'. Usando padrão.", flagName)
+		logCtx(ctx, "Aviso: Nenhuma regra de segmentação encontrada para '%s'. Usando padrão.", flagName)
 	}
 
 	return &CombinedFlagInfo{
@@ -100,12 +156,16 @@ func (a *App) fetchFromServices(flagName string) (*CombinedFlagInfo, error) {
 }
 
 // fetchFlag (função helper)
-func (a *App) fetchFlag(flagName string) (*Flag, error) {
+func (a *App) fetchFlag(ctx context.Context, flagName string) (*Flag, error) {
 	url := fmt.Sprintf("%s/flags/%s", a.FlagServiceURL, flagName)
 
-	apiKey := os.Getenv("SERVICE_API_KEY")
-	req, _ := http.NewRequest("GET", url, nil)
-	req.Header.Set("Authorization", "Bearer "+apiKey)
+	// A requisição carrega o contexto: é por ele que o transporte do otelhttp
+	// sabe de qual trace esta chamada faz parte.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao montar a chamada ao flag-service: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("SERVICE_API_KEY"))
 
 	resp, err := a.HttpClient.Do(req)
 	if err != nil {
@@ -120,7 +180,10 @@ func (a *App) fetchFlag(flagName string) (*Flag, error) {
 		return nil, fmt.Errorf("flag-service retornou status %d", resp.StatusCode)
 	}
 
-	body, _ := ioutil.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao ler resposta do flag-service: %w", err)
+	}
 	var flag Flag
 	if err := json.Unmarshal(body, &flag); err != nil {
 		return nil, fmt.Errorf("erro ao desserializar resposta do flag-service: %w", err)
@@ -128,11 +191,14 @@ func (a *App) fetchFlag(flagName string) (*Flag, error) {
 	return &flag, nil
 }
 
-func (a *App) fetchRule(flagName string) (*TargetingRule, error) {
+func (a *App) fetchRule(ctx context.Context, flagName string) (*TargetingRule, error) {
 	url := fmt.Sprintf("%s/rules/%s", a.TargetingServiceURL, flagName)
-	apiKey := os.Getenv("SERVICE_API_KEY") // Usa a mesma chave
-	req, _ := http.NewRequest("GET", url, nil)
-	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao montar a chamada ao targeting-service: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("SERVICE_API_KEY")) // Usa a mesma chave
 
 	resp, err := a.HttpClient.Do(req)
 	if err != nil {
@@ -147,7 +213,10 @@ func (a *App) fetchRule(flagName string) (*TargetingRule, error) {
 		return nil, fmt.Errorf("targeting-service retornou status %d", resp.StatusCode)
 	}
 
-	body, _ := ioutil.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao ler resposta do targeting-service: %w", err)
+	}
 	var rule TargetingRule
 	if err := json.Unmarshal(body, &rule); err != nil {
 		return nil, fmt.Errorf("erro ao desserializar resposta do targeting-service: %w", err)
@@ -156,40 +225,40 @@ func (a *App) fetchRule(flagName string) (*TargetingRule, error) {
 }
 
 // runEvaluationLogic é onde a decisão é tomada
-func (a *App) runEvaluationLogic(info *CombinedFlagInfo, userID string) bool {
-	log.Printf("DEBUG flag=%+v", info.Flag)
-	log.Printf("DEBUG rule=%+v", info.Rule)
+func (a *App) runEvaluationLogic(ctx context.Context, info *CombinedFlagInfo, userID string) bool {
+	debugCtx(ctx, "flag=%+v", info.Flag)
+	debugCtx(ctx, "rule=%+v", info.Rule)
 
 	if info.Flag == nil {
-		log.Println("DEBUG: flag nil")
+		debugCtx(ctx, "flag nil")
 		return false
 	}
 
 	if !info.Flag.IsEnabled {
-		log.Println("DEBUG: flag desabilitada")
+		debugCtx(ctx, "flag desabilitada")
 		return false
 	}
 
 	if info.Rule == nil {
-		log.Println("DEBUG: regra nil → TRUE")
+		debugCtx(ctx, "regra nil, resultado TRUE")
 		return true
 	}
 	rule := info.Rule.Rules
-	log.Printf("DEBUG rule.type=%s rule.value=%v (%T)", rule.Type, rule.Value, rule.Value)
+	debugCtx(ctx, "rule.type=%s rule.value=%v (%T)", rule.Type, rule.Value, rule.Value)
 
 	if rule.Type != "PERCENTAGE" {
-		log.Println("DEBUG: tipo de regra diferente de PERCENTAGE")
+		debugCtx(ctx, "tipo de regra diferente de PERCENTAGE")
 		return false
 	}
 
 	percentage, ok := rule.Value.(float64)
 	if !ok {
-		log.Println("DEBUG: value não é float64")
+		debugCtx(ctx, "value não é float64")
 		return false
 	}
 
 	bucket := getDeterministicBucket(userID + info.Flag.Name)
-	log.Printf("DEBUG bucket=%d percentage=%f", bucket, percentage)
+	debugCtx(ctx, "bucket=%d percentage=%f", bucket, percentage)
 
 	return float64(bucket) < percentage
 }

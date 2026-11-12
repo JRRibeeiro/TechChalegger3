@@ -25,3 +25,22 @@ output "service_api_key" {
   sensitive   = true
   value       = random_password.service_api_key.result
 }
+
+# ---------------------------------------------------------------------
+# Fase 4: observabilidade
+# ---------------------------------------------------------------------
+
+output "grafana_acesso" {
+  description = "Como abrir o Grafana e pegar a senha do admin"
+  value       = <<-EOT
+    kubectl -n monitoring port-forward svc/kps-grafana 3000:80
+    abrir http://localhost:3000  (usuario: admin)
+    senha: kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
+  EOT
+}
+
+output "self_healer_token" {
+  description = "Token que o Grafana usa para chamar o self-healer (terraform output -raw self_healer_token)"
+  sensitive   = true
+  value       = random_password.self_healer_token.result
+}

@@ -1,10 +1,42 @@
-# Relatório Técnico e README - TechChalegger3 (Fase 3 - Automação e Segurança na Cloud)
+# Relatório Técnico e README - TechChalegger3 (Fases 3 e 4)
 
-> Este documento consolida o que foi implementado nesta fase, cobrindo:
+> Este documento consolida o que foi implementado, cobrindo:
 > - Infraestrutura como código (Terraform) para o ambiente inteiro da Fase 2
 > - Pipeline de CI com DevSecOps: build, lint, SCA, SAST e scan de imagem
 > - Entrega contínua via GitOps com ArgoCD
+> - Observabilidade total e resposta ativa a incidentes (Fase 4)
 > - Problemas reais encontrados durante o desenvolvimento e como foram resolvidos
+
+---
+
+## Fase 4 - Observabilidade e Resposta Ativa
+
+A Fase 4 instrumenta os microsserviços e monta, sobre a arquitetura automatizada
+da Fase 3, uma camada completa de observabilidade com autocorreção de incidentes.
+O que foi adicionado:
+
+- **Instrumentação com OpenTelemetry** nos cinco serviços. Em Go (auth e
+  evaluation), SDK com middleware HTTP e spans manuais de Redis, PostgreSQL e SQS,
+  com propagação de contexto que costura o trace distribuído inclusive através da
+  fila. Em Python (flag, targeting e analytics), instrumentação automática.
+- **OTel Collector como peça central**, em dois papéis: um gateway (Deployment)
+  que recebe tudo e roteia, e um agente (DaemonSet) que coleta os logs de todos
+  os pods. Os serviços nunca falam com os backends diretamente.
+- **Stack open source no cluster, via Helm no repositório de GitOps**: Prometheus
+  (métricas), Loki (logs) e Grafana (visualização), com um dashboard customizado.
+- **APM com New Relic** recebendo OpenTelemetry nativo, com trace distribuído e
+  service map dos cinco serviços.
+- **Alerta inteligente e self-healing**: quando a taxa de erro 5xx do auth-service
+  passa de 5%, o Grafana abre incidente no PagerDuty, avisa no Discord e aciona o
+  self-healer (Runbook Automation), que executa o rollout restart do serviço.
+
+Para executar e demonstrar a Fase 4, siga o guia dedicado:
+
+- Guia de execução: [`docs/fase4/GUIA-FASE4.md`](docs/fase4/GUIA-FASE4.md)
+- Roteiro do vídeo: [`docs/fase4/ROTEIRO-VIDEO.md`](docs/fase4/ROTEIRO-VIDEO.md)
+- Relatório de entrega: [`docs/fase4/RELATORIO-FASE4.md`](docs/fase4/RELATORIO-FASE4.md)
+
+O restante deste documento descreve a base das Fases 2 e 3, que continua valendo.
 
 ---
 

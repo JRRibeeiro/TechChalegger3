@@ -1,0 +1,194 @@
+# ArgoCD Applications da stack de observabilidade (Fase 4).
+#
+# Mesma ideia da Fase 3: o ArgoCD observa o repositorio de GitOps e aplica
+# tudo no cluster. Aqui cada ferramenta e um Application que combina duas
+# fontes: o Helm chart oficial (versao fixada) e o arquivo de values que
+# mora no nosso repositorio de GitOps (ref $values).
+#
+# Aplicar junto com os demais:
+#   kubectl apply -f argocd/
+#
+# As ondas (sync-wave) garantem a ordem: primeiro o Prometheus Operator e as
+# CRDs, depois os coletores, e por ultimo o dashboard e os alertas do Grafana.
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 91.8.2
+      helm:
+        valueFiles:
+          - $values/platform/kube-prometheus-stack/values.yaml
+    - repoURL: https://github.com/JRRibeeiro/TechChalegger3-gitops.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true # CRDs do Prometheus Operator sao grandes demais para apply client-side
+---
+# Loki vai por manifestos proprios (single binary), nao por Helm chart, para
+# nao depender da resolucao de um chart externo e por a config ser validavel
+# com o binario oficial do Loki.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loki
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/JRRibeeiro/TechChalegger3-gitops.git
+    targetRevision: main
+    path: platform/loki
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: otel-gateway
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  sources:
+    - repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+      chart: opentelemetry-collector
+      targetRevision: 0.175.0
+      helm:
+        valueFiles:
+          - $values/platform/otel-gateway/values.yaml
+    - repoURL: https://github.com/JRRibeeiro/TechChalegger3-gitops.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: otel-agent
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  sources:
+    - repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+      chart: opentelemetry-collector
+      targetRevision: 0.175.0
+      helm:
+        valueFiles:
+          - $values/platform/otel-agent/values.yaml
+    - repoURL: https://github.com/JRRibeeiro/TechChalegger3-gitops.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+---
+# Self-healer (Runbook Automation): manifestos proprios no repo de GitOps.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: self-healer
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/JRRibeeiro/TechChalegger3-gitops.git
+    targetRevision: main
+    path: platform/self-healer
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+---
+# Dashboard e alertas do Grafana (ConfigMaps que o sidecar carrega).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: grafana-extras
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/JRRibeeiro/TechChalegger3-gitops.git
+    targetRevision: main
+    path: platform/grafana-extras
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+---
+# Gerador de trafego da demonstracao.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loadgen
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/JRRibeeiro/TechChalegger3-gitops.git
+    targetRevision: main
+    path: platform/loadgen
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: techchallenger
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

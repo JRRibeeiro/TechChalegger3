@@ -1,9 +1,14 @@
 package main
+
 import (
-"encoding/json"
-"log"
-"net/http"
-"strings"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+
+	"go.opentelemetry.io/otel/codes"
 )
 
 // Estrutura para o corpo da requisição de criação de chave
@@ -17,6 +22,11 @@ type CreateKeyResponse struct {
 	Key     string `json:"key"` // A chave em texto plano é retornada APENAS uma vez
 	Message string `json:"message"`
 }
+
+const (
+	queryValidateKey = "SELECT id FROM api_keys WHERE key_hash = $1 AND is_active = true"
+	queryInsertKey   = "INSERT INTO api_keys (name, key_hash) VALUES ($1, $2) RETURNING id"
+)
 
 // healthHandler é um simples endpoint de verificação de saúde
 func (a *App) healthHandler(w http.ResponseWriter, r *http.Request) {
@@ -38,13 +48,28 @@ func (a *App) validateKeyHandler(w http.ResponseWriter, r *http.Request) {
 	// Calcula o hash da chave recebida
 	keyHash := hashAPIKey(keyString)
 
-	// Verifica se o hash existe no banco de dados
+	// Verifica se o hash existe no banco de dados (span manual da consulta)
+	ctx, span := a.dbMeta.startDBSpan(r.Context(), "SELECT", "api_keys", queryValidateKey)
 	var id int
-	err := a.DB.QueryRow("SELECT id FROM api_keys WHERE key_hash = $1 AND is_active = true", keyHash).Scan(&id)
-	if err != nil {
-		// Se não encontrar (sql.ErrNoRows), ou qualquer outro erro, a chave é inválida
-		log.Printf("Falha na validação da chave (hash: %s...): %v", keyHash[:6], err)
+	err := a.DB.QueryRowContext(ctx, queryValidateKey, keyHash).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "falha na consulta ao banco")
+	}
+	span.End()
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		// Chave não cadastrada ou inativa: erro do cliente, 401.
+		logCtx(r.Context(), "Chave inválida ou inativa (hash: %s...)", keyHash[:6])
 		http.Error(w, "Chave de API inválida ou inativa", http.StatusUnauthorized)
+		return
+	case err != nil:
+		// Falha do lado do servidor (banco fora, timeout). Até a Fase 3 isto
+		// também virava 401, o que escondia a pane como se fosse "chave errada".
+		// Agora é 500: aparece na taxa de erro e dispara o alerta.
+		logCtx(r.Context(), "ERRO ao consultar o banco na validação da chave: %v", err)
+		http.Error(w, "Erro interno ao validar a chave", http.StatusInternalServerError)
 		return
 	}
 
@@ -79,20 +104,23 @@ func (a *App) createKeyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	newKeyHash := hashAPIKey(newKey)
 
-	// Salva o hash no banco de dados
+	// Salva o hash no banco de dados (span manual do INSERT)
+	ctx, span := a.dbMeta.startDBSpan(r.Context(), "INSERT", "api_keys", queryInsertKey)
 	var newID int
-	err = a.DB.QueryRow(
-		"INSERT INTO api_keys (name, key_hash) VALUES ($1, $2) RETURNING id",
-		req.Name, newKeyHash,
-	).Scan(&newID)
+	err = a.DB.QueryRowContext(ctx, queryInsertKey, req.Name, newKeyHash).Scan(&newID)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "falha ao gravar a chave")
+	}
+	span.End()
 
 	if err != nil {
-		log.Printf("Erro ao salvar a chave no banco: %v", err)
+		logCtx(r.Context(), "ERRO ao salvar a chave no banco: %v", err)
 		http.Error(w, "Erro ao salvar a chave", http.StatusInternalServerError)
 		return
 	}
 
-	log.Printf("Nova chave criada com sucesso (ID: %d, Name: %s)", newID, req.Name)
+	logCtx(r.Context(), "Nova chave criada com sucesso (ID: %d, Name: %s)", newID, req.Name)
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(CreateKeyResponse{
 		Name:    req.Name,
@@ -110,6 +138,7 @@ func (a *App) masterKeyAuthMiddleware(next http.Handler) http.Handler {
 		keyString := strings.TrimPrefix(authHeader, "Bearer ")
 
 		if keyString != a.MasterKey {
+			log.Printf("Acesso negado a %s: MASTER_KEY ausente ou incorreta", r.URL.Path)
 			http.Error(w, "Acesso não autorizado", http.StatusForbidden)
 			return
 		}
