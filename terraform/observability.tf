@@ -56,16 +56,16 @@ resource "kubernetes_secret" "grafana_alerting" {
   }
 }
 
-# Chave e endpoint do New Relic, lidos pelo OTel Collector (gateway).
-resource "kubernetes_secret" "newrelic" {
+# API key e site do Datadog, lidos pelo OTel Collector (gateway) no exporter datadog.
+resource "kubernetes_secret" "datadog" {
   metadata {
-    name      = "newrelic-otlp"
+    name      = "datadog-otlp"
     namespace = local.monitoring_ns
   }
 
   data = {
-    NEW_RELIC_LICENSE_KEY   = var.newrelic_license_key
-    NEW_RELIC_OTLP_ENDPOINT = var.newrelic_otlp_endpoint
+    DD_API_KEY = var.datadog_api_key
+    DD_SITE    = var.datadog_site
   }
 }
 

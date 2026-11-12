@@ -104,16 +104,16 @@ variable "argocd_chart_version" {
 # terraform.tfvars.example. O Terraform transforma em Secret no cluster.
 # ---------------------------------------------------------------------
 
-variable "newrelic_license_key" {
-  description = "License key de ingestao do New Relic (tipo INGEST - LICENSE). O OTel Collector usa no header api-key"
+variable "datadog_api_key" {
+  description = "API Key do Datadog (Organization Settings > API Keys). O OTel Collector usa no exporter datadog"
   type        = string
   sensitive   = true
 }
 
-variable "newrelic_otlp_endpoint" {
-  description = "Endpoint OTLP do New Relic. Conta na regiao EU usa https://otlp.eu01.nr-data.net"
+variable "datadog_site" {
+  description = "Site do Datadog. US1 = datadoghq.com; US5 = us5.datadoghq.com; EU = datadoghq.eu"
   type        = string
-  default     = "https://otlp.nr-data.net"
+  default     = "datadoghq.com"
 }
 
 variable "pagerduty_routing_key" {
