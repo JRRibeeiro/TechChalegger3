@@ -2,21 +2,18 @@
 
 Tech Challenge - Observabilidade e Resposta Ativa sobre o ToggleMaster.
 
-> Preencha os campos entre colchetes e insira os prints nos lugares indicados.
-> Depois exporte este documento para PDF (instruções no fim).
-
 ---
 
 ## 1. Identificação
 
 | Campo | Valor |
 |---|---|
-| Nome | Jean Roberto Evaristo Ribeiro (Roberto) |
-| RM | [SEU RM] |
-| Username | JRRibeeiro |
+| Nome | Jean Roberto Evaristo Ribeiro |
+| RM | 368425 |
+| Discord | robertoribeiroo |
+| GitHub | JRRibeeiro |
 
-> Projeto feito individualmente. Se houver mais integrantes, acrescente as
-> linhas correspondentes (nome, RM e username de cada um).
+Projeto individual.
 
 ---
 
@@ -24,50 +21,94 @@ Tech Challenge - Observabilidade e Resposta Ativa sobre o ToggleMaster.
 
 | Recurso | Link |
 |---|---|
-| Repositório de código | <https://github.com/JRRibeeiro/TechChalegger3> |
+| Repositório de código e IaC | <https://github.com/JRRibeeiro/TechChalegger3> |
 | Repositório de GitOps | <https://github.com/JRRibeeiro/TechChalegger3-gitops> |
-| Vídeo de demonstração | [COLE O LINK DO VÍDEO] |
+| Vídeo de demonstração | <https://youtu.be/CUWHxNbKLSI> |
 
 ---
 
-## 3. Evidências visuais (obrigatório)
+## 3. Evidências visuais
 
 ### 3.1 Dashboard do Grafana
 
-Dashboard customizado com saúde do ecossistema: uso de recursos do cluster,
-taxa de requisições dos microsserviços e painel de logs em tempo real.
+Dashboard customizado com a saúde do ecossistema (taxa de erro 5xx do auth, pods
+no ar, requisições por segundo e volume de logs), as métricas RED de cada
+microsserviço, o uso de CPU e memória por pod e os logs em tempo real.
 
-> [INSIRA AQUI O PRINT DO DASHBOARD DO GRAFANA]
+![Dashboard em operação normal: auth-service com 0% de erro, 7 pods no ar, cerca de 32 req/s e 13 logs/s chegando no Loki](evidencias/01_grafana-dashboard-saudavel.png)
+
+*Operação normal: 0% de erro no auth-service, 7 pods no ar, ~32 req/s e ~13 logs/s no Loki.*
+
+![Dashboard durante o incidente: taxa de erro do auth em 56,4% e erros aparecendo também no evaluation e no flag-service](evidencias/02_grafana-dashboard-durante-incidente.png)
+
+*Durante o incidente: o erro do auth-service sobe para 56,4% e a falha aparece em
+cascata no evaluation e no flag-service, que dependem dele para validar a chave.*
+
+![Logs no Loki durante o incidente, com trace_id e span_id em cada linha](evidencias/03_grafana-logs-loki-falha-em-cascata.png)
+
+*Logs centralizados no Loki durante o incidente. Cada linha traz o `trace_id` e o
+`span_id`, o que liga o log ao trace no APM: a falha injetada no auth (HTTP 500 em
+`/validate`) e o 503 propagado ao flag, ao targeting e ao evaluation.*
 
 ### 3.2 Trace distribuído no APM (Datadog)
 
-Trace de uma requisição ao evaluation-service, mostrando o caminho completo
-pela cadeia de serviços.
+![Trace distribuído do evaluation-service com 10 spans passando por targeting, flag e auth](evidencias/04_datadog-trace-distribuido-cadeia-completa.png)
 
-> [INSIRA AQUI O PRINT DE UM TRACE DISTRIBUÍDO NO DATADOG]
+*Trace distribuído de uma requisição ao evaluation-service: ela chama o
+targeting-service e o flag-service, e cada um valida a chave no auth-service
+(10 spans). Capturado durante o incidente, mostra exatamente onde o erro nasce (no
+auth) e como ele se propaga até o 502 devolvido pelo evaluation.*
+
+![Trace do evaluation-service com o span de Redis e o span de publicação na fila SQS](evidencias/05_datadog-trace-evaluation-fila-sqs.png)
+
+*Trace em operação normal: consulta ao Redis e publicação do evento na fila SQS
+(span producer `togglemaster-evaluation-events send`, `messaging.system =
+aws_sqs`), que o analytics-service consome e grava no DynamoDB.*
 
 ### 3.3 Notificação de incidente no ChatOps (Discord)
 
-Notificação detalhada do alerta chegando no canal do Discord.
+![Discord: alerta do Grafana com 39,6% de erro e mensagem do self-healer com o rollout executado e concluído](evidencias/08_discord-alerta-e-self-healing.png)
 
-> [INSIRA AQUI O PRINT DA NOTIFICAÇÃO NO DISCORD]
+*Às 19:40 o alerta chega no canal com o valor medido (39,6%, limite de 5%). No
+mesmo minuto, o self-healer publica o que fez: o comando executado, o deployment,
+o namespace, o valor que disparou o alerta e a confirmação de que o rollout
+concluiu com 1/1 pod novo e pronto em 15 segundos.*
+
+![Histórico do canal com um incidente anterior e a mensagem de resolução](evidencias/10_discord-historico-incidentes.png)
+
+*Histórico do canal: um ciclo anterior completo (alerta e autocorreção às 19:10,
+normalização às 19:16).*
 
 ### 3.4 Execução da automação de self-healing
 
-Log do self-healer executando o rollout restart, ou o terminal mostrando os
-pods do auth-service reiniciando automaticamente.
+![Log do self-healer: webhook recebido, runbook iniciado e executado, rollout concluído e alerta resolvido](evidencias/09_self-healer-log-runbook.png)
 
-> [INSIRA AQUI O PRINT DO LOG / EXECUÇÃO DO SELF-HEALER]
+*Log do self-healer em dois incidentes seguidos: recebe o webhook do Grafana
+(`status=firing`), inicia e executa o runbook (`kubectl rollout restart
+deployment/auth-service`), confirma o rollout concluído em 12 a 15 segundos e,
+minutos depois, recebe o `status=resolved`.*
 
-Prints complementares recomendados (somam pontos, pois reforçam o "mostrar
-operando"): o alerta em Firing no Grafana, o incidente aberto no PagerDuty e o
-Service map no Datadog.
+### 3.5 Evidências complementares
+
+![Regra de alerta provisionada no Grafana na pasta ToggleMaster](evidencias/06_grafana-regra-de-alerta.png)
+
+*Regra `auth-service: taxa de erro 5xx acima de 5%`, provisionada como código
+(etiqueta "Provisioned") e avaliada a cada 30 segundos. A captura mostra a regra
+em Pending, logo após a injeção da falha, antes de completar o minuto que a leva
+a Firing.*
+
+![PagerDuty com o incidente aberto automaticamente para o serviço togglemaster](evidencias/07_pagerduty-incidente-aberto.png)
+
+*Incidente aberto automaticamente no PagerDuty pelo alerta do Grafana (Events API
+v2), com urgência alta, atribuído ao plantão do serviço togglemaster.*
 
 ---
 
 ## 4. Justificativa técnica
 
 ### 4.1 Arquitetura do OpenTelemetry
+
+![Arquitetura da Fase 4](../arquitetura-fase4.png)
 
 A telemetria é centralizada no OTel Collector, em dois papéis:
 
@@ -125,10 +166,10 @@ para abrir o incidente automaticamente.
 ### 4.4 Alerta inteligente e self-healing
 
 O alerta configurado dispara quando a taxa de erros HTTP 5xx do auth-service
-passa de 5%, exatamente o exemplo do enunciado. Ele segue por uma política de
-notificação que o encaminha para três destinos: abre o incidente no PagerDuty,
-avisa no Discord e, por carregar o rótulo `self_healing=rollout-restart`, aciona
-o self-healer.
+passa de 5% por um minuto, exatamente o exemplo do enunciado. Ele segue por uma
+política de notificação que o encaminha para três destinos: abre o incidente no
+PagerDuty, avisa no Discord e, por carregar o rótulo
+`self_healing=rollout-restart`, aciona o self-healer.
 
 O self-healer é a automação de resposta (Runbook Automation). Ele recebe o
 webhook do Grafana e executa o equivalente a
@@ -138,6 +179,11 @@ proteções: exige um token no webhook, só aceita reiniciar os cinco deployment
 projeto (allowlist), respeita um intervalo mínimo entre reinícios do mesmo
 serviço (cooldown) e roda com permissão mínima no cluster, podendo apenas
 consultar e reiniciar esses deployments.
+
+Para a demonstração, o auth-service tem um modo de falha controlada (chaos) que
+faz o `/validate` responder HTTP 500. Esse estado vive só na memória do pod, então
+o próprio rollout restart executado pelo self-healer devolve o serviço ao normal,
+o que fecha o ciclo detecção, notificação e correção sem intervenção humana.
 
 ---
 
@@ -152,17 +198,6 @@ consultar e reiniciar esses deployments.
 | Dashboard do Grafana | `TechChalegger3-gitops/platform/grafana-extras/dashboard-configmap.yaml` |
 | Alerta, contact points e política | `TechChalegger3-gitops/platform/grafana-extras/alerting-configmap.yaml` |
 | Self-healing | `services/self-healer/` e `TechChalegger3-gitops/platform/self-healer/` |
-
----
-
-## Como exportar para PDF
-
-Com o Pandoc instalado:
-
-```bash
-pandoc docs/fase4/RELATORIO-FASE4.md -o RELATORIO-FASE4.pdf
-```
-
-Ou abra o arquivo no VS Code com a extensão Markdown PDF, ou cole o conteúdo no
-Google Docs e baixe como PDF. Confira se os prints apareceram antes de gerar o
-arquivo final.
+| Falha controlada e dados iniciais | `scripts/chaos-on-job.yaml`, `scripts/chaos-off-job.yaml`, `scripts/db-init-job.yaml` |
+| Diagrama de arquitetura | `docs/arquitetura-fase4.drawio` e `docs/arquitetura-fase4.png` |
+| Guia de execução e checklist | `docs/fase4/GUIA-FASE4.md`, `docs/fase4/CHECKLIST-VALIDACAO.md` |

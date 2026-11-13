@@ -34,6 +34,7 @@ Para executar e demonstrar a Fase 4, siga o guia dedicado:
 
 - Guia de execução: [`docs/fase4/GUIA-FASE4.md`](docs/fase4/GUIA-FASE4.md)
 - Relatório de entrega: [`docs/fase4/RELATORIO-FASE4.md`](docs/fase4/RELATORIO-FASE4.md)
+- Vídeo de demonstração: <https://youtu.be/CUWHxNbKLSI>
 
 O restante deste documento descreve a base das Fases 2 e 3, que continua valendo.
 
