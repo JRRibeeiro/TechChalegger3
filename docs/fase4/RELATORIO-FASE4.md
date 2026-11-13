@@ -39,12 +39,12 @@ taxa de requisições dos microsserviços e painel de logs em tempo real.
 
 > [INSIRA AQUI O PRINT DO DASHBOARD DO GRAFANA]
 
-### 3.2 Trace distribuído no APM (New Relic)
+### 3.2 Trace distribuído no APM (Datadog)
 
 Trace de uma requisição ao evaluation-service, mostrando o caminho completo
 pela cadeia de serviços.
 
-> [INSIRA AQUI O PRINT DE UM TRACE DISTRIBUÍDO NO NEW RELIC]
+> [INSIRA AQUI O PRINT DE UM TRACE DISTRIBUÍDO NO DATADOG]
 
 ### 3.3 Notificação de incidente no ChatOps (Discord)
 
@@ -61,7 +61,7 @@ pods do auth-service reiniciando automaticamente.
 
 Prints complementares recomendados (somam pontos, pois reforçam o "mostrar
 operando"): o alerta em Firing no Grafana, o incidente aberto no PagerDuty e o
-Service map no New Relic.
+Service map no Datadog.
 
 ---
 
@@ -75,8 +75,8 @@ A telemetria é centralizada no OTel Collector, em dois papéis:
   métricas dos cinco microsserviços e os logs vindos do agente. A partir dos
   traces, gera as métricas RED (taxa, erros e duração) pelo connector
   spanmetrics. Em seguida roteia cada sinal para o destino certo: traces e
-  métricas para o New Relic, métricas também para o Prometheus (via receptor
-  OTLP), e logs para o Loki e para o New Relic.
+  métricas para o Datadog, métricas também para o Prometheus (via receptor
+  OTLP), e logs para o Loki e para o Datadog.
 - **Agente (DaemonSet)**: roda um pod por nó, lê os logs de todos os contêineres
   do nó (receptor filelog), enriquece com os metadados do Kubernetes e envia ao
   gateway.
@@ -95,16 +95,23 @@ A decisão de centralizar tudo no Collector tem um efeito prático importante:
 trocar o APM ou acrescentar um backend novo é mudança de configuração do gateway,
 não alteração do código dos serviços.
 
-### 4.2 New Relic em vez de Datadog
+### 4.2 Datadog em vez de New Relic
 
-Foram as duas opções do enunciado. A escolha pelo New Relic apoiou-se em dois
-pontos. O primeiro é o plano gratuito: o New Relic oferece 100 GB de ingestão por
-mês de forma permanente, enquanto o Datadog trabalha com trial por tempo
-limitado, o que é frágil para um projeto que será revisitado. O segundo é a
-integração: o New Relic recebe OpenTelemetry de forma nativa por OTLP, então o
-gateway exporta direto para ele, sem precisar de um agente proprietário no
-caminho. Isso mantém a arquitetura fiel ao requisito de ter o OTel como peça
-central.
+Foram as duas opções do enunciado. A escolha pelo Datadog apoiou-se em dois
+pontos. O primeiro é a relevância de mercado: o Datadog é hoje uma das
+plataformas de observabilidade mais adotadas pela indústria, então a experiência
+prática com APM, Service Map e traces distribuídos tem valor direto no mundo
+real, além do acadêmico. O segundo é a integração nativa: o Datadog recebe
+OpenTelemetry por OTLP através do exporter oficial do Collector, então o gateway
+exporta direto para ele, sem agente proprietário no caminho dos serviços --
+mantendo a arquitetura fiel ao requisito de ter o OTel como peça central.
+
+A contrapartida honesta é o custo: o APM do Datadog é gratuito apenas durante o
+trial (14 dias), enquanto o New Relic oferece 100 GB por mês de forma permanente.
+Essa limitação não compromete a arquitetura: como todo o roteamento está
+centralizado no Collector (seção 4.1), trocar o backend de APM é uma mudança de
+configuração do gateway, não do código dos serviços -- e essa própria facilidade
+de troca é uma evidência prática do desenho adotado.
 
 ### 4.3 PagerDuty em vez de OpsGenie
 

@@ -1,0 +1,28 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chaos-on
+  namespace: techchallenger
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 120
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: curl
+          image: curlimages/curl:8.11.1
+          env:
+            - name: MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: auth-service-secret
+                  key: MASTER_KEY
+          command: ["sh","-c"]
+          args:
+            - |
+              echo "--- chaos-on ---"
+              curl -s -i -X POST "http://auth-service.techchallenger.svc.cluster.local:8001/admin/chaos" \
+                -H "Authorization: Bearer $MASTER_KEY" \
+                -H "Content-Type: application/json" \
+                -d '{"error_rate": 1.0}'

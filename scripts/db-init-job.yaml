@@ -1,0 +1,58 @@
+# Dados iniciais dos bancos (RDS novo de cada conta do lab).
+# Idempotente: pode rodar quantas vezes quiser.
+#   1) auth_db      -> tabela api_keys + chave de servico do evaluation (SERVICE_API_KEY)
+#   2) flags_db     -> tabela flags + flag "demo-flag" ligada
+#   3) targeting_db -> tabela targeting_rules + regra PERCENTAGE 50% da demo-flag
+# Sem isso a cadeia evaluation -> flag/targeting -> auth falha (401/500) e nao
+# existe trace distribuido. Triggers de updated_at ficaram de fora de proposito:
+# o Kubernetes interpreta "$$" em args e quebraria o corpo da funcao plpgsql.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-init
+  namespace: techchallenger
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 900
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: psql
+          image: postgres:16-alpine
+          env:
+            - name: AUTH_DB
+              valueFrom:
+                secretKeyRef: { name: auth-service-secret, key: DATABASE_URL }
+            - name: FLAGS_DB
+              valueFrom:
+                secretKeyRef: { name: flag-service-secret, key: DATABASE_URL }
+            - name: TARGET_DB
+              valueFrom:
+                secretKeyRef: { name: targeting-service-secret, key: DATABASE_URL }
+            - name: SVC_KEY
+              valueFrom:
+                secretKeyRef: { name: evaluation-service-secret, key: SERVICE_API_KEY }
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              echo "== 1/3 auth_db: api_keys + chave de servico do evaluation"
+              psql "$AUTH_DB" -v ON_ERROR_STOP=1 -v k="$SVC_KEY" <<'SQL'
+              CREATE TABLE IF NOT EXISTS api_keys (id SERIAL PRIMARY KEY, name VARCHAR(100) NOT NULL, key_hash VARCHAR(64) NOT NULL UNIQUE, is_active BOOLEAN DEFAULT true, created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP);
+              INSERT INTO api_keys (name, key_hash) VALUES ('evaluation-service', encode(sha256(convert_to(:'k', 'UTF8')), 'hex')) ON CONFLICT (key_hash) DO NOTHING;
+              SELECT id, name, is_active FROM api_keys ORDER BY id;
+              SQL
+              echo "== 2/3 flags_db: flags + demo-flag"
+              psql "$FLAGS_DB" -v ON_ERROR_STOP=1 <<'SQL'
+              CREATE TABLE IF NOT EXISTS flags (id SERIAL PRIMARY KEY, name VARCHAR(100) UNIQUE NOT NULL, description TEXT, is_enabled BOOLEAN NOT NULL DEFAULT false, created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP);
+              INSERT INTO flags (name, description, is_enabled) VALUES ('demo-flag', 'Flag de demonstracao da Fase 4', true) ON CONFLICT (name) DO NOTHING;
+              SELECT name, is_enabled FROM flags;
+              SQL
+              echo "== 3/3 targeting_db: targeting_rules + regra 50%"
+              psql "$TARGET_DB" -v ON_ERROR_STOP=1 <<'SQL'
+              CREATE TABLE IF NOT EXISTS targeting_rules (id SERIAL PRIMARY KEY, flag_name VARCHAR(100) UNIQUE NOT NULL, is_enabled BOOLEAN NOT NULL DEFAULT true, rules JSONB NOT NULL, created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP);
+              INSERT INTO targeting_rules (flag_name, is_enabled, rules) VALUES ('demo-flag', true, '{"type":"PERCENTAGE","value":50}') ON CONFLICT (flag_name) DO NOTHING;
+              SELECT flag_name, is_enabled, rules FROM targeting_rules;
+              SQL
+              echo "== DB-INIT OK"

@@ -6,7 +6,7 @@ com ArgoCD) e adiciona a camada de observabilidade.
 
 Ordem resumida:
 
-1. Criar as contas externas e pegar três chaves (New Relic, PagerDuty, Discord)
+1. Criar as contas externas e pegar três chaves (Datadog, PagerDuty, Discord)
 2. Preencher `terraform/terraform.tfvars`
 3. Gerar o `go.sum` dos dois serviços Go (uma vez)
 4. Abrir o lab, aplicar o Terraform e dar push no código
@@ -30,7 +30,7 @@ Ordem resumida:
        |          |            \
  traces|   métricas|       logs  \ traces+métricas+logs
        v          v              v
-   New Relic   Prometheus      Loki        New Relic (APM)
+   Datadog     Prometheus      Loki        Datadog (APM)
    (APM)       (métricas)      (logs)
                    |             |
                    +------+------+
@@ -49,22 +49,22 @@ Ordem resumida:
 ```
 
 O OTel Collector gateway é a peça central exigida: nenhum serviço fala com o
-New Relic, o Prometheus ou o Loki diretamente. Todos mandam a telemetria para o
+Datadog, o Prometheus ou o Loki diretamente. Todos mandam a telemetria para o
 gateway, e ele roteia para cada destino.
 
 ---
 
 ## 1. Contas externas e as três chaves
 
-### 1.1 New Relic (APM)
+### 1.1 Datadog (APM)
 
-1. Crie a conta gratuita em <https://newrelic.com/signup> (o plano free não
-   expira e dá 100 GB/mês, suficiente de sobra).
-2. Depois de logado: canto inferior esquerdo (seu nome) > **API keys**.
-3. Procure a chave do tipo **INGEST - LICENSE** e clique em **Copy key**.
-   Guarde esse valor: é o `newrelic_license_key`.
-4. Se a sua conta foi criada na região Europa, o endpoint muda (veja o
-   `terraform.tfvars.example`). Conta nos EUA usa o padrão.
+1. Crie a conta em <https://www.datadoghq.com/> (o trial de 14 dias inclui o
+   APM).
+2. Anote o **site** da conta pela URL: `app.datadoghq.com` = `datadoghq.com`,
+   `us5.datadoghq.com` = `us5.datadoghq.com`, `app.datadoghq.eu` =
+   `datadoghq.eu`. É o `datadog_site`.
+3. Em **Organization Settings > API Keys**, copie uma chave (ou crie uma nova).
+   É o `datadog_api_key`. Atenção: é a **API Key**, não a Application Key.
 
 ### 1.2 PagerDuty (gerenciamento de incidente)
 
@@ -233,6 +233,18 @@ curl -s -X POST "http://$LB/rules"  -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' -d '{"flag_name":"demo-flag","rules":{"type":"PERCENTAGE","value":50}}'
 ```
 
+**Atalho pelo próprio cluster (funciona no Windows e dispensa o endereço do
+Load Balancer):** o Job `scripts/db-init-job.yaml` faz tudo isso de uma vez e
+pode ser repetido sem efeito colateral. Ele cria as tabelas, semeia a
+`demo-flag` com a regra de 50% e **cadastra no auth a chave de serviço do
+evaluation** (`SERVICE_API_KEY`). Sem esse cadastro, o evaluation recebe 401 ao
+chamar o flag e o targeting, e o trace distribuído não se forma.
+
+```bash
+kubectl apply -f scripts/db-init-job.yaml
+kubectl -n techchallenger logs job/db-init   # termina com == DB-INIT OK
+```
+
 ---
 
 ## 7. Validar cada peça
@@ -258,12 +270,13 @@ os painéis de requisições, recursos e logs ao vivo devem se mover.
 Para ver logs direto no Loki: menu **Explore > fonte Loki >**
 `{service_name="auth-service"}`.
 
-### New Relic (APM, trace distribuído, service map)
+### Datadog (APM, trace distribuído, service map)
 
-No New Relic: **APM & Services**. Devem aparecer os 5 serviços. Abra o
-`evaluation-service` > **Service map** para ver o mapa de dependências, e
-**Distributed tracing** para abrir um trace de uma requisição ao `/evaluate`,
-que atravessa evaluation, flag, targeting, auth, Redis e a fila até o analytics.
+No Datadog: **APM > Services**. Devem aparecer os 5 serviços (env `academy`).
+Em **APM > Service Map**, clique no `evaluation-service` para ver o mapa de
+dependências; em **APM > Traces**, filtre `service:evaluation-service` e abra um
+trace de uma requisição ao `/evaluate`, que atravessa evaluation, flag,
+targeting, auth, Redis e a fila até o analytics.
 
 ---
 

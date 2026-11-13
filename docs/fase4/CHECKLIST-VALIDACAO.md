@@ -14,31 +14,29 @@ kubectl get pods -n techchallenger          # 5 serviços + loadgen Running
 kubectl logs -n monitoring -l app=otel-gateway --tail=20   # sem erro de export
 ```
 
-Se o otel-gateway reclamar de autenticação ao exportar para o New Relic, a
-license key no `tfvars` está errada ou é do tipo errado (tem que ser
-INGEST - LICENSE).
+Se o otel-gateway reclamar de autenticação (403) ao exportar para o Datadog, a
+`datadog_api_key` no `tfvars` está errada (tem que ser API Key, não Application
+Key) ou o `datadog_site` não bate com a conta.
 
 ## 2. Métricas (o ponto a conferir primeiro)
 
-O dashboard e o alerta dependem da métrica `calls_total`, gerada pelo connector
-spanmetrics do OTel, com os rótulos `service_name` e `http_response_status_code`.
-Confirme que ela existe com esses nomes. No Grafana: **Explore > fonte
+O dashboard e o alerta dependem da métrica `traces_span_metrics_calls_total`,
+gerada pelo connector spanmetrics do OTel, com os rótulos `service_name` e
+`status_code` (erro = `STATUS_CODE_ERROR`). No Grafana: **Explore > fonte
 Prometheus**, rode:
 
 ```promql
-sum by (service_name, http_response_status_code) (rate(calls_total[5m]))
+sum by (service_name, status_code) (rate(traces_span_metrics_calls_total[5m]))
 ```
 
-Esperado: linhas com `service_name="auth-service"`, `"evaluation-service"`, etc.
+Esperado: linhas para os 5 serviços, com o auth-service em `STATUS_CODE_OK`
+quando não há caos.
 
-- Se aparecer, está tudo certo: o dashboard e o alerta vão funcionar sem tocar
-  em nada.
-- Se vier vazio, descubra o nome real (o OTel pode ter exportado sem o sufixo):
-  no Explore, comece a digitar `calls` e veja o autocomplete; cheque também se o
-  rótulo é `service_name` mesmo (menu de label do Explore). Se o nome do rótulo
-  vier diferente (por exemplo sem a promoção para label), ajuste em dois lugares:
-  o painel do dashboard e a query do alerta
-  (`platform/grafana-extras/alerting-configmap.yaml`, a linha do `expr`).
+- Se o auth e o evaluation não aparecerem, não há tráfego de negócio: confira o
+  controlador de Ingress e os logs do loadgen (`eval=200 auth=200`).
+- O spanmetrics não expõe o código HTTP, só o status do span. Por isso o
+  baseline do auth precisa ser saudável: o loadgen usa uma chave válida, porque
+  um 401 também contaria como erro.
 
 ## 3. Logs no Loki
 
@@ -58,11 +56,11 @@ Grafana > Dashboards > **ToggleMaster - Observabilidade (Fase 4)**. Com o
 loadgen rodando, os painéis de requisições, recursos e logs devem se mover.
 Este é o print obrigatório do relatório.
 
-## 5. APM e trace distribuído (New Relic)
+## 5. APM e trace distribuído (Datadog)
 
-New Relic > **APM & Services**: os 5 serviços aparecem. Abra o
-evaluation-service > **Service map** (mapa de dependências) e
-**Distributed tracing** (abra um trace do /evaluate). Prints obrigatórios.
+Datadog > **APM > Services**: os 5 serviços aparecem. Em **APM > Service Map**,
+clique no evaluation-service (mapa de dependências); em **APM > Traces**, abra
+um trace do /evaluate com vários spans. Prints obrigatórios.
 
 ## 6. Incidente e self-healing (ensaio)
 
@@ -94,7 +92,7 @@ Para repetir, lembre do cooldown de 5 minutos por serviço no self-healer.
 |---|---|---|
 | Métrica `calls_total` vazia | spanmetrics sem tráfego, ou nome de rótulo diferente | loadgen de pé; Explore do Prometheus |
 | Logs vazios no Loki | rótulo promovido com outro nome | Explore do Loki, botão de labels |
-| New Relic sem dados | license key errada no tfvars | logs do otel-gateway |
+| Datadog sem dados | API key ou site errados no tfvars (403) | logs do otel-gateway |
 | Alerta não dispara | métrica 5xx não bate a query | Explore + `expr` do alerting-configmap |
 | PagerDuty/Discord mudos | chave trocada | tfvars e secrets |
 | Self-healer não reinicia | token ou RBAC | logs do self-healer; `kubectl auth can-i` |

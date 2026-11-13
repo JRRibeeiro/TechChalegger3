@@ -24,8 +24,8 @@ O que foi adicionado:
   os pods. Os serviços nunca falam com os backends diretamente.
 - **Stack open source no cluster, via Helm no repositório de GitOps**: Prometheus
   (métricas), Loki (logs) e Grafana (visualização), com um dashboard customizado.
-- **APM com New Relic** recebendo OpenTelemetry nativo, com trace distribuído e
-  service map dos cinco serviços.
+- **APM com Datadog** recebendo OpenTelemetry nativo do Collector, com trace
+  distribuído e service map dos cinco serviços.
 - **Alerta inteligente e self-healing**: quando a taxa de erro 5xx do auth-service
   passa de 5%, o Grafana abre incidente no PagerDuty, avisa no Discord e aciona o
   self-healer (Runbook Automation), que executa o rollout restart do serviço.
@@ -111,6 +111,12 @@ Aqui o launch template dos nós fixa `http_put_response_hop_limit = 2` na origem
 ## 2. Arquitetura
 
 ![Arquitetura da Fase 3](docs/arquitetura-fase3.png)
+
+Na Fase 4, a camada de observabilidade e resposta a incidentes entra sobre a mesma base:
+
+![Arquitetura da Fase 4](docs/arquitetura-fase4.png)
+
+Fontes editáveis (draw.io): `docs/arquitetura-fase3.drawio` e `docs/arquitetura-fase4.drawio`.
 
 Fluxo de entrega, do commit ao cluster:
 
