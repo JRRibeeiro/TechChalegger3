@@ -1,9 +1,8 @@
-# Checklist de validação rápida - Fase 4
+# Checklist de validação da Fase 4
 
-Rode isto depois do `kubectl apply -f argocd/` e antes de gravar o vídeo. Serve
-para confirmar que cada evidência obrigatória está operando e para pegar cedo o
-único ponto que pode variar de ambiente para ambiente (o nome exato de um rótulo
-de métrica ou de log).
+Rodar depois do `kubectl apply -f argocd/` e antes de gravar o vídeo, para
+confirmar que cada evidência está funcionando. O que mais muda de um ambiente
+para outro é o nome dos rótulos de métrica e de log.
 
 ## 1. Tudo de pé
 
@@ -18,7 +17,7 @@ Se o otel-gateway reclamar de autenticação (403) ao exportar para o Datadog, a
 `datadog_api_key` no `tfvars` está errada (tem que ser API Key, não Application
 Key) ou o `datadog_site` não bate com a conta.
 
-## 2. Métricas (o ponto a conferir primeiro)
+## 2. Métricas
 
 O dashboard e o alerta dependem da métrica `traces_span_metrics_calls_total`,
 gerada pelo connector spanmetrics do OTel, com os rótulos `service_name` e
@@ -86,11 +85,11 @@ que o secret foi recriado (`terraform apply`).
 
 Para repetir, lembre do cooldown de 5 minutos por serviço no self-healer.
 
-## Mini-guia de "não apareceu"
+## Quando algo não aparece
 
 | Sintoma | Causa provável | Onde olhar |
 |---|---|---|
-| Métrica `calls_total` vazia | spanmetrics sem tráfego, ou nome de rótulo diferente | loadgen de pé; Explore do Prometheus |
+| Métrica `traces_span_metrics_calls_total` vazia | spanmetrics sem tráfego, ou nome de rótulo diferente | loadgen de pé; Explore do Prometheus |
 | Logs vazios no Loki | rótulo promovido com outro nome | Explore do Loki, botão de labels |
 | Datadog sem dados | API key ou site errados no tfvars (403) | logs do otel-gateway |
 | Alerta não dispara | métrica 5xx não bate a query | Explore + `expr` do alerting-configmap |

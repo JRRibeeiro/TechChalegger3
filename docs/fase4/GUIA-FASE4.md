@@ -1,8 +1,8 @@
-# Guia de execução - Fase 4 (Observabilidade e Resposta Ativa)
+# Guia de execução da Fase 4
 
-Este guia leva o projeto do zero até a demonstração completa do incidente.
-Ele parte do ambiente da Fase 3 (cluster EKS por Terraform, entrega por GitOps
-com ArgoCD) e adiciona a camada de observabilidade.
+Passo a passo para subir a Fase 4 do zero até a demonstração do incidente,
+partindo do ambiente da Fase 3 (cluster EKS pelo Terraform e entrega por GitOps
+com ArgoCD).
 
 Ordem resumida:
 
@@ -17,40 +17,12 @@ Ordem resumida:
 
 ---
 
-## 0. A arquitetura em uma olhada
+## 0. Arquitetura
 
-```
-  microsserviços (SDK/auto-instrumentação OTel)
-        |  OTLP (traces, métricas)
-        v
-  +----------------------+        logs de todos os pods
-  |   OTel Collector     | <--- OTel Collector (agente, DaemonSet, filelog)
-  |   gateway (central)  |
-  +----------+-----------+
-       |          |            \
- traces|   métricas|       logs  \ traces+métricas+logs
-       v          v              v
-   Datadog     Prometheus      Loki        Datadog (APM)
-   (APM)       (métricas)      (logs)
-                   |             |
-                   +------+------+
-                          v
-                      Grafana  (dashboard + alertas)
-                          |
-            alerta de erro 5xx do auth-service dispara
-                          |
-        +-----------------+------------------+
-        v                 v                  v
-    PagerDuty         Discord            self-healer
-    (incidente)       (ChatOps)          (webhook)
-                                            |
-                                            v
-                          kubectl rollout restart deployment/auth-service
-```
+![Arquitetura da Fase 4](../arquitetura-fase4.png)
 
-O OTel Collector gateway é a peça central exigida: nenhum serviço fala com o
-Datadog, o Prometheus ou o Loki diretamente. Todos mandam a telemetria para o
-gateway, e ele roteia para cada destino.
+Nenhum serviço fala direto com o Datadog, o Prometheus ou o Loki. Tudo vai para
+o gateway do OTel Collector, que distribui para cada destino.
 
 ---
 
@@ -233,12 +205,12 @@ curl -s -X POST "http://$LB/rules"  -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' -d '{"flag_name":"demo-flag","rules":{"type":"PERCENTAGE","value":50}}'
 ```
 
-**Atalho pelo próprio cluster (funciona no Windows e dispensa o endereço do
-Load Balancer):** o Job `scripts/db-init-job.yaml` faz tudo isso de uma vez e
-pode ser repetido sem efeito colateral. Ele cria as tabelas, semeia a
-`demo-flag` com a regra de 50% e **cadastra no auth a chave de serviço do
-evaluation** (`SERVICE_API_KEY`). Sem esse cadastro, o evaluation recebe 401 ao
-chamar o flag e o targeting, e o trace distribuído não se forma.
+Atalho: o Job `scripts/db-init-job.yaml` faz tudo isso direto no cluster
+(funciona no Windows e não precisa do endereço do Load Balancer) e pode rodar
+quantas vezes precisar. Ele cria as tabelas, cadastra a `demo-flag` com a regra
+de 50% e registra no auth a chave de serviço do evaluation (`SERVICE_API_KEY`).
+Sem essa chave, o evaluation recebe 401 ao chamar o flag e o targeting e o trace
+distribuído não se forma.
 
 ```bash
 kubectl apply -f scripts/db-init-job.yaml
@@ -258,7 +230,7 @@ kubectl get applications -n argocd     # todos Synced/Healthy
 ### Grafana (dashboard, métricas, logs)
 
 ```bash
-kubectl -n monitoring port-forward svc/kps-grafana 3000:80
+kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
 # senha do admin:
 kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
 ```
@@ -280,7 +252,7 @@ targeting, auth, Redis e a fila até o analytics.
 
 ---
 
-## 8. Demonstração do incidente (a prova real)
+## 8. Demonstração do incidente
 
 O gerador de tráfego já mantém o `/evaluate` sendo chamado, e cada chamada
 valida a API key no `auth-service`. Vamos quebrar o `auth-service` de propósito.

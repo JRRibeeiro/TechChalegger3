@@ -13,14 +13,11 @@ from opentelemetry import propagate, trace
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 from opentelemetry.trace import SpanKind, Status, StatusCode
 
-# Configura o logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 log = logging.getLogger(__name__)
 
-# Carrega .env para desenvolvimento local
 load_dotenv()
 
-# --- Configuração ---
 AWS_REGION = os.getenv("AWS_REGION")
 SQS_QUEUE_URL = os.getenv("AWS_SQS_URL")
 DYNAMODB_TABLE_NAME = os.getenv("AWS_DYNAMODB_TABLE")
@@ -29,16 +26,9 @@ if not all([AWS_REGION, SQS_QUEUE_URL, DYNAMODB_TABLE_NAME]):
     log.critical("Erro: AWS_REGION, AWS_SQS_URL, e AWS_DYNAMODB_TABLE devem ser definidos.")
     sys.exit(1)
 
-# --- OpenTelemetry ---
-# O Flask e o boto3 são instrumentados automaticamente pelo
-# opentelemetry-instrument (ver Dockerfile). O que fica aqui é a parte que
-# nenhuma instrumentação automática faz: continuar o trace que veio do
-# evaluation-service pela fila SQS.
 tracer = trace.get_tracer("analytics-service")
 SQS_QUEUE_NAME = SQS_QUEUE_URL.rstrip("/").split("/")[-1]
 
-# --- Clientes Boto3 ---
-# Criamos a sessão uma vez
 try:
     session = boto3.Session(region_name=AWS_REGION)
     sqs_client = session.client("sqs")
@@ -52,18 +42,13 @@ except Exception as e:
     sys.exit(1)
 
 
-# --- SQS Worker ---
-
 def process_message(message):
-    """ Processa uma única mensagem SQS e a insere no DynamoDB """
     try:
         log.info(f"Processando mensagem ID: {message['MessageId']}")
         body = json.loads(message['Body'])
-        
-        # Gera um ID único para o item no DynamoDB
+
         event_id = str(uuid.uuid4())
-        
-        # Constrói o item no formato do DynamoDB
+
         item = {
             'event_id': {'S': event_id},
             'user_id': {'S': body['user_id']},
@@ -71,42 +56,31 @@ def process_message(message):
             'result': {'BOOL': body['result']},
             'timestamp': {'S': body['timestamp']}
         }
-        
-        # Insere no DynamoDB
+
         dynamodb_client.put_item(
             TableName=DYNAMODB_TABLE_NAME,
             Item=item
         )
-        
+
         log.info(f"Evento {event_id} (Flag: {body['flag_name']}) salvo no DynamoDB.")
-        
-        # Se tudo deu certo, deleta a mensagem da fila
+
         sqs_client.delete_message(
             QueueUrl=SQS_QUEUE_URL,
             ReceiptHandle=message['ReceiptHandle']
         )
         return True
-        
+
     except json.JSONDecodeError:
         log.error(f"Erro ao decodificar JSON da mensagem ID: {message['MessageId']}")
-        # Não deleta a mensagem, pode ser uma "poison pill"
         return False
     except ClientError as e:
         log.error(f"Erro do Boto3 (DynamoDB ou SQS) ao processar {message['MessageId']}: {e}")
-        # Não deleta a mensagem, tenta novamente
         return False
     except Exception as e:
         log.error(f"Erro inesperado ao processar {message['MessageId']}: {e}")
-        # Não deleta a mensagem, tenta novamente
         return False
 
 def process_message_traced(message):
-    """ Processa a mensagem dentro de um span CONSUMER ligado ao trace de origem.
-
-    O evaluation-service gravou o traceparent nos atributos da mensagem.
-    Extraindo esse contexto, o span abaixo vira filho do span de publicação,
-    e o trace distribuído atravessa a fila: evaluation -> SQS -> analytics.
-    """
     carrier = {
         key: attr.get("StringValue")
         for key, attr in message.get("MessageAttributes", {}).items()
@@ -130,58 +104,45 @@ def process_message_traced(message):
 
 
 def sqs_worker_loop():
-    """ Loop principal do worker que ouve a fila SQS """
     log.info("Iniciando o worker SQS...")
     while True:
         try:
-            # Long-polling: espera até 20s por mensagens.
-            # O suppress_instrumentation evita um span a cada 20s de espera
-            # vazia, que só faria ruído no APM.
-            # MessageAttributeNames=['All'] traz o traceparent que o
-            # evaluation-service colocou na mensagem.
             with suppress_instrumentation():
                 response = sqs_client.receive_message(
                     QueueUrl=SQS_QUEUE_URL,
-                    MaxNumberOfMessages=10,  # Processa em lotes de até 10
+                    MaxNumberOfMessages=10,
                     WaitTimeSeconds=20,
                     MessageAttributeNames=['All']
                 )
-            
+
             messages = response.get('Messages', [])
             if not messages:
-                # Nenhuma mensagem, continua o loop
                 continue
-                
+
             log.info(f"Recebidas {len(messages)} mensagens.")
-            
+
             for message in messages:
                 process_message_traced(message)
-                
+
         except ClientError as e:
             log.error(f"Erro do Boto3 no loop principal do SQS: {e}")
-            time.sleep(10) # Pausa antes de tentar novamente
+            time.sleep(10)
         except Exception as e:
             log.error(f"Erro inesperado no loop principal do SQS: {e}")
             time.sleep(10)
 
-# --- Servidor Flask (Apenas para Health Check) ---
 
 app = Flask(__name__)
 
 @app.route('/health')
 def health():
-    # Uma verificação de saúde real poderia checar a conexão com o DynamoDB/SQS
     return jsonify({"status": "ok"})
 
-# --- Inicialização ---
 
 def start_worker():
-    """ Inicia o worker SQS em uma thread separada """
     worker_thread = threading.Thread(target=sqs_worker_loop, daemon=True)
     worker_thread.start()
 
-# Inicia o worker SQS em uma thread de background
-# Isso garante que ele inicie tanto com 'flask run' quanto com 'gunicorn'
 start_worker()
 
 if __name__ == '__main__':

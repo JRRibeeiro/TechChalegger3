@@ -4,8 +4,6 @@ resource "aws_ecr_repository" "this" {
   name                 = each.value
   image_tag_mutability = "IMMUTABLE"
 
-  # Varredura no proprio registry, em cima do Trivy que ja roda no pipeline.
-  # Uma imagem que passou no CI mas cujo CVE foi publicado depois aparece aqui.
   image_scanning_configuration {
     scan_on_push = true
   }

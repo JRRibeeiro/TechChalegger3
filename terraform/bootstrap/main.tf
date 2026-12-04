@@ -1,6 +1,3 @@
-# Problema do ovo e da galinha: o state precisa morar num bucket,
-# mas o bucket precisa ser criado por alguem. Esta pasta roda UMA vez,
-# com state local, so para criar o bucket. Depois nunca mais e tocada.
 terraform {
   required_version = ">= 1.10.0"
   required_providers {
@@ -45,8 +42,6 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
   }
 }
 
-# O state guarda as senhas dos bancos. Este bloco garante que o bucket
-# nunca fique publico por acidente.
 resource "aws_s3_bucket_public_access_block" "state" {
   bucket = aws_s3_bucket.state.id
 

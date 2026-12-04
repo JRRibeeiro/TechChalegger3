@@ -1,24 +1,3 @@
-"""
-self-healer: Runbook Automation do ToggleMaster (Fase 4).
-
-O que ele faz, em uma frase: quando o Grafana dispara um alerta marcado para
-auto-correção, este serviço executa o runbook "reiniciar o deployment", que é
-exatamente o que o comando abaixo faria, sem ninguém precisar acordar:
-
-    kubectl rollout restart deployment/<nome> -n techchallenger
-
-Fluxo completo:
-    Grafana (alerta Firing) --webhook--> self-healer --API do Kubernetes--> rollout restart
-                                              |--> Discord   (avisa o que fez)
-                                              |--> PagerDuty (registra a mudança no incidente)
-
-Proteções, para a automação não piorar um incidente:
-    - token obrigatório no webhook (só o Grafana sabe o valor);
-    - lista de deployments permitidos (allowlist);
-    - cooldown por deployment: no máximo um restart a cada COOLDOWN_SECONDS;
-    - permissão mínima no cluster (RBAC): só get e patch, só nos 5 deployments;
-    - DRY_RUN=true registra o que faria, sem executar.
-"""
 import datetime
 import hmac
 import logging
@@ -32,7 +11,6 @@ from flask import Flask, jsonify, request
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("self-healer")
 
-# --- Configuração (vem do Deployment e do Secret criado pelo Terraform) ---
 TOKEN = os.environ.get("SELF_HEALER_TOKEN", "")
 TARGET_NAMESPACE = os.getenv("TARGET_NAMESPACE", "techchallenger")
 ALLOWED_DEPLOYMENTS = {
@@ -49,11 +27,9 @@ DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "")
 PAGERDUTY_ROUTING_KEY = os.getenv("PAGERDUTY_ROUTING_KEY", "")
 DRY_RUN = os.getenv("DRY_RUN", "false").lower() == "true"
 
-# Rótulo que a regra de alerta precisa ter para acionar a auto-correção.
 ACTION_LABEL = "self_healing"
 ACTION_ROLLOUT_RESTART = "rollout-restart"
 
-# Acesso à API do Kubernetes com a identidade do próprio pod (ServiceAccount).
 K8S_API = "https://kubernetes.default.svc"
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 
@@ -70,7 +46,6 @@ def utc_now():
 
 
 def k8s_request(method, path, **kwargs):
-    # O token do ServiceAccount é renovado pelo kubelet: lê a cada chamada.
     with open(f"{SA_DIR}/token", encoding="utf-8") as f:
         sa_token = f.read().strip()
     headers = kwargs.pop("headers", {})
@@ -86,13 +61,6 @@ def k8s_request(method, path, **kwargs):
 
 
 def rollout_restart(deployment, reason):
-    """Mesmo efeito do `kubectl rollout restart`.
-
-    O kubectl não "reinicia" nada diretamente: ele grava a data atual numa
-    anotação do template do pod. Como o template mudou, o Deployment cria
-    pods novos e só derruba os antigos quando os novos ficam prontos
-    (rolling update, sem indisponibilidade).
-    """
     patch = {
         "spec": {
             "template": {
@@ -115,7 +83,6 @@ def rollout_restart(deployment, reason):
 
 
 def wait_rollout(deployment, started):
-    """Acompanha o rollout até os pods novos ficarem prontos (kubectl rollout status)."""
     deadline = time.time() + ROLLOUT_TIMEOUT_SECONDS
     while time.time() < deadline:
         time.sleep(3)
@@ -143,7 +110,7 @@ def wait_rollout(deployment, started):
                     0x2ECC71,
                 )
                 return
-        except Exception as e:  # noqa: BLE001 - segue tentando até o prazo
+        except Exception as e:  # noqa: BLE001
             log.warning("falha ao consultar o rollout de %s: %s", deployment, e)
     log.error("ROLLOUT NÃO CONCLUIU em %ss: deployment/%s", ROLLOUT_TIMEOUT_SECONDS, deployment)
     notify_discord(
@@ -172,16 +139,11 @@ def notify_discord(title, description, color, fields=None):
             json={"username": "self-healer", "embeds": [embed]},
             timeout=10,
         ).raise_for_status()
-    except Exception as e:  # noqa: BLE001 - notificação não pode derrubar o runbook
+    except Exception as e:  # noqa: BLE001
         log.warning("falha ao avisar no Discord: %s", e)
 
 
 def pagerduty_change_event(summary, details):
-    """Registra a ação como 'change event' no PagerDuty.
-
-    Aparece na linha do tempo do serviço, ao lado do incidente: quem abrir o
-    incidente vê que a automação já agiu, e quando.
-    """
     if not PAGERDUTY_ROUTING_KEY:
         return
     try:
@@ -238,7 +200,7 @@ def handle_alert(alert):
         rollout_restart(deployment, reason)
     except Exception as e:  # noqa: BLE001
         with _lock:
-            _last_restart.pop(deployment, None)  # falhou: libera nova tentativa
+            _last_restart.pop(deployment, None)
         log.error("RUNBOOK FALHOU: %s | erro: %s", command, e)
         notify_discord("❌ Self-healing falhou", f"`{command}`\nErro: {e}", 0xE74C3C)
         return {"alert": alertname, "result": f"falhou: {e}"}
@@ -269,7 +231,6 @@ def health():
 
 @app.route("/webhook", methods=["POST"])
 def webhook():
-    # O Grafana manda "Authorization: Bearer <token>" (configurado no contact point).
     sent = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
     if not hmac.compare_digest(sent, TOKEN):
         log.warning("webhook recusado: token ausente ou inválido (origem %s)", request.remote_addr)
@@ -283,4 +244,4 @@ def webhook():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")))  # nosec B104 - roda dentro do pod
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")))  # nosec B104

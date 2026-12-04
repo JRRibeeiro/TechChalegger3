@@ -1,6 +1,3 @@
-# As senhas nascem aqui e nunca passam por arquivo versionado.
-# Ficam apenas no state remoto (S3, fora do git) e sao injetadas no cluster
-# como Secret do Kubernetes pela raiz do projeto.
 resource "random_password" "db" {
   for_each = var.databases
 
@@ -49,8 +46,6 @@ resource "aws_db_instance" "this" {
   db_subnet_group_name   = aws_db_subnet_group.this.name
   vpc_security_group_ids = [aws_security_group.rds.id]
 
-  # A Fase 2 subiu com publicly_accessible ligado. Aqui fica desligado:
-  # o banco so existe dentro da VPC, em subnet privada.
   publicly_accessible = false
   multi_az            = false
   skip_final_snapshot = true

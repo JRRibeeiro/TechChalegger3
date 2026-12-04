@@ -1,8 +1,3 @@
-# Fase 4: gera o go.sum dos dois serviços Go depois da instrumentação com
-# OpenTelemetry. Rode UMA vez, antes do primeiro push desta fase.
-#
-# Precisa do Docker Desktop aberto. Na raiz do repositório:
-#   powershell -ExecutionPolicy Bypass -File .\scripts\go-mod-tidy.ps1
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 

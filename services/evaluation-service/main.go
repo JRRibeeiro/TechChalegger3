@@ -22,7 +22,6 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
-// App struct para injeção de dependência
 type App struct {
 	RedisClient         *redis.Client
 	SqsSvc              *sqs.SQS
@@ -31,7 +30,6 @@ type App struct {
 	FlagServiceURL      string
 	TargetingServiceURL string
 
-	// Dados usados nos atributos dos spans manuais (Redis e SQS)
 	redisHost    string
 	redisPort    int
 	sqsQueueName string
@@ -39,9 +37,8 @@ type App struct {
 }
 
 func main() {
-	_ = godotenv.Load() // Carrega .env para dev local
+	_ = godotenv.Load()
 
-	// --- Configuração ---
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8004"
@@ -62,7 +59,6 @@ func main() {
 		log.Fatal("TARGETING_SERVICE_URL deve ser definida")
 	}
 
-	// SQS é opcional no dev local, mas obrigatório em prod
 	sqsQueueURL := os.Getenv("AWS_SQS_URL")
 	awsRegion := os.Getenv("AWS_REGION")
 	if sqsQueueURL == "" {
@@ -72,7 +68,6 @@ func main() {
 		log.Fatal("AWS_REGION deve ser definida para usar SQS")
 	}
 
-	// --- OpenTelemetry ---
 	shutdownTelemetry, err := setupTelemetry(context.Background())
 	if err != nil {
 		log.Printf("aviso: OpenTelemetry não inicializado, seguindo sem telemetria: %v", err)
@@ -81,9 +76,6 @@ func main() {
 		log.Printf("aviso: métrica de avaliações não criada: %v", err)
 	}
 
-	// --- Inicializa Clientes ---
-
-	// Cliente Redis
 	opt, err := redis.ParseURL(redisURL)
 	if err != nil {
 		log.Fatalf("Não foi possível parsear a URL do Redis: %v", err)
@@ -96,7 +88,6 @@ func main() {
 	redisHost, redisPortStr, _ := net.SplitHostPort(opt.Addr)
 	redisPort, _ := strconv.Atoi(redisPortStr)
 
-	// Cliente SQS (AWS SDK)
 	var sqsSvc *sqs.SQS
 	var sqsQueueName, sqsHost string
 	if sqsQueueURL != "" {
@@ -112,15 +103,11 @@ func main() {
 		log.Println("Cliente SQS inicializado com sucesso.")
 	}
 
-	// Cliente HTTP (com timeout). O transporte do otelhttp cria um span de
-	// cliente por chamada e injeta o header traceparent, que é o que liga
-	// este trace aos spans do flag-service e do targeting-service.
 	httpClient := &http.Client{
 		Timeout:   5 * time.Second,
 		Transport: otelhttp.NewTransport(http.DefaultTransport, otelhttp.WithSpanNameFormatter(clientSpanName)),
 	}
 
-	// Cria a instância da App
 	app := &App{
 		RedisClient:         rdb,
 		SqsSvc:              sqsSvc,
@@ -134,13 +121,10 @@ func main() {
 		sqsHost:             sqsHost,
 	}
 
-	// --- Rotas ---
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", app.healthHandler)
 	mux.HandleFunc("/evaluate", app.evaluationHandler)
 
-	// otelhttp cria o span de entrada de cada requisição: é a raiz do trace
-	// distribuído. O /health fica de fora para os probes não virarem ruído.
 	handler := otelhttp.NewHandler(mux, serviceName,
 		otelhttp.WithFilter(func(r *http.Request) bool { return r.URL.Path != "/health" }),
 		otelhttp.WithSpanNameFormatter(spanName),
@@ -159,8 +143,6 @@ func main() {
 		}
 	}()
 
-	// Desligamento gracioso: o Kubernetes manda SIGTERM antes de matar o pod.
-	// Termina as requisições em andamento e envia os spans que estão no buffer.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop

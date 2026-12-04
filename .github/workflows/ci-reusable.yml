@@ -233,6 +233,7 @@ jobs:
         working-directory: gitops
         run: |
           ARQ=apps/${{ inputs.service }}/deployment.yaml
+          [ -f "$ARQ" ] || ARQ=platform/${{ inputs.service }}/${{ inputs.service }}.yaml
           sed -i -E "s|(image: .*/${{ inputs.service }}:).*|\1${{ needs.image.outputs.tag }}|" "$ARQ"
           grep "image:" "$ARQ"
 

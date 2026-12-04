@@ -1,23 +1,7 @@
-# Copie este arquivo para terraform.tfvars e preencha com as suas chaves.
-# O terraform.tfvars NUNCA vai para o git (o .gitignore bloqueia *.tfvars).
-#
-#   cp terraform.tfvars.example terraform.tfvars
-#
-# Onde pegar cada valor: docs/fase4/GUIA-FASE4.md, passo 1.
-
-# Datadog > canto inferior esquerdo (sua org) > Organization Settings >
-# API Keys > copie uma API Key (NAO e a Application Key)
 datadog_api_key = "COLE_AQUI_A_API_KEY"
 
-# Site do Datadog. Pela URL app.datadoghq.com voce esta no US1 = datadoghq.com
 datadog_site = "datadoghq.com"
 
-# PagerDuty > Services > togglemaster > Integrations >
-# Events API V2 > Integration Key
 pagerduty_routing_key = "COLE_AQUI_A_INTEGRATION_KEY"
 
-# Discord > servidor > canal > Editar canal > Integracoes > Webhooks >
-# Novo webhook > Copiar URL do webhook
 discord_webhook_url = "https://discord.com/api/webhooks/XXXXXXXX/YYYYYYYY"
-
-

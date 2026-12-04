@@ -1,11 +1,3 @@
-# Dados iniciais dos bancos (RDS novo de cada conta do lab).
-# Idempotente: pode rodar quantas vezes quiser.
-#   1) auth_db      -> tabela api_keys + chave de servico do evaluation (SERVICE_API_KEY)
-#   2) flags_db     -> tabela flags + flag "demo-flag" ligada
-#   3) targeting_db -> tabela targeting_rules + regra PERCENTAGE 50% da demo-flag
-# Sem isso a cadeia evaluation -> flag/targeting -> auth falha (401/500) e nao
-# existe trace distribuido. Triggers de updated_at ficaram de fora de proposito:
-# o Kubernetes interpreta "$$" em args e quebraria o corpo da funcao plpgsql.
 apiVersion: batch/v1
 kind: Job
 metadata:

@@ -1,5 +1,3 @@
-# No AWS Academy o Terraform nao pode criar role nem policy de IAM.
-# A LabRole ja existe na conta: aqui ela e apenas lida e reaproveitada.
 data "aws_iam_role" "lab" {
   name = var.lab_role_name
 }
@@ -26,10 +24,6 @@ resource "aws_eks_cluster" "this" {
   }
 }
 
-# O launch template existe por um motivo especifico: hop limit do IMDS.
-# Na Fase 2 os pods nao alcancavam o metadata service porque o limite era 1,
-# e cada no novo do autoscaling nascia quebrado. Fixando 2 aqui, todo no
-# criado a partir de agora ja nasce correto.
 resource "aws_launch_template" "nodes" {
   name_prefix   = "${var.project}-node-"
   instance_type = var.instance_type

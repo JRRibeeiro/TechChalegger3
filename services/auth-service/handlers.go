@@ -11,15 +11,13 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-// Estrutura para o corpo da requisição de criação de chave
 type CreateKeyRequest struct {
 	Name string `json:"name"`
 }
 
-// Estrutura para a resposta da criação de chave
 type CreateKeyResponse struct {
 	Name    string `json:"name"`
-	Key     string `json:"key"` // A chave em texto plano é retornada APENAS uma vez
+	Key     string `json:"key"`
 	Message string `json:"message"`
 }
 
@@ -28,15 +26,12 @@ const (
 	queryInsertKey   = "INSERT INTO api_keys (name, key_hash) VALUES ($1, $2) RETURNING id"
 )
 
-// healthHandler é um simples endpoint de verificação de saúde
 func (a *App) healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }
 
-// validateKeyHandler verifica se uma chave de API (enviada via Header) é válida
 func (a *App) validateKeyHandler(w http.ResponseWriter, r *http.Request) {
-	// Extrai a chave do header "Authorization: Bearer <key>"
 	authHeader := r.Header.Get("Authorization")
 	keyString := strings.TrimPrefix(authHeader, "Bearer ")
 
@@ -45,10 +40,8 @@ func (a *App) validateKeyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Calcula o hash da chave recebida
 	keyHash := hashAPIKey(keyString)
 
-	// Verifica se o hash existe no banco de dados (span manual da consulta)
 	ctx, span := a.dbMeta.startDBSpan(r.Context(), "SELECT", "api_keys", queryValidateKey)
 	var id int
 	err := a.DB.QueryRowContext(ctx, queryValidateKey, keyHash).Scan(&id)
@@ -60,25 +53,19 @@ func (a *App) validateKeyHandler(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		// Chave não cadastrada ou inativa: erro do cliente, 401.
 		logCtx(r.Context(), "Chave inválida ou inativa (hash: %s...)", keyHash[:6])
 		http.Error(w, "Chave de API inválida ou inativa", http.StatusUnauthorized)
 		return
 	case err != nil:
-		// Falha do lado do servidor (banco fora, timeout). Até a Fase 3 isto
-		// também virava 401, o que escondia a pane como se fosse "chave errada".
-		// Agora é 500: aparece na taxa de erro e dispara o alerta.
 		logCtx(r.Context(), "ERRO ao consultar o banco na validação da chave: %v", err)
 		http.Error(w, "Erro interno ao validar a chave", http.StatusInternalServerError)
 		return
 	}
 
-	// Chave válida
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"message": "Chave válida"})
 }
 
-// createKeyHandler cria uma nova chave de API
 func (a *App) createKeyHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Método não permitido", http.StatusMethodNotAllowed)
@@ -96,7 +83,6 @@ func (a *App) createKeyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Gera uma nova chave e seu hash
 	newKey, err := generateAPIKey()
 	if err != nil {
 		http.Error(w, "Erro ao gerar a chave", http.StatusInternalServerError)
@@ -104,7 +90,6 @@ func (a *App) createKeyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	newKeyHash := hashAPIKey(newKey)
 
-	// Salva o hash no banco de dados (span manual do INSERT)
 	ctx, span := a.dbMeta.startDBSpan(r.Context(), "INSERT", "api_keys", queryInsertKey)
 	var newID int
 	err = a.DB.QueryRowContext(ctx, queryInsertKey, req.Name, newKeyHash).Scan(&newID)
@@ -124,14 +109,11 @@ func (a *App) createKeyHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(CreateKeyResponse{
 		Name:    req.Name,
-		Key:     newKey, // Retorna a chave em texto plano pela última vez
+		Key:     newKey,
 		Message: "Guarde esta chave com segurança! Você não poderá vê-la novamente.",
 	})
 }
 
-// --- Middleware ---
-
-// masterKeyAuthMiddleware protege endpoints que só podem ser acessados com a MASTER_KEY
 func (a *App) masterKeyAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authHeader := r.Header.Get("Authorization")
@@ -142,7 +124,6 @@ func (a *App) masterKeyAuthMiddleware(next http.Handler) http.Handler {
 			http.Error(w, "Acesso não autorizado", http.StatusForbidden)
 			return
 		}
-		// Se a chave for válida, continua para o handler principal
 		next.ServeHTTP(w, r)
 	})
 }

@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
-# Atualiza de uma vez os secrets da AWS no GitHub a partir da credencial
-# do lab do Academy. Rode logo depois de abrir o lab.
-#
-# Precisa do gh CLI autenticado:  https://cli.github.com
 set -euo pipefail
 
 REPO="${REPO:-JRRibeeiro/TechChalegger3}"
 CRED="${CRED:-$HOME/.aws/credentials}"
 
 command -v gh >/dev/null || { echo "instale o gh CLI primeiro"; exit 1; }
-[ -f "$CRED" ] || { echo "nao achei $CRED — cole a credencial do lab nele"; exit 1; }
+[ -f "$CRED" ] || { echo "nao achei $CRED, cole a credencial do lab nele"; exit 1; }
 
 pega () { grep -E "^\s*$1" "$CRED" | head -1 | cut -d= -f2- | tr -d ' "'; }
 

@@ -1,8 +1,6 @@
-# Relatório de Entrega - Fase 4
+# Relatório de entrega da Fase 4
 
 Tech Challenge: Observabilidade e Resposta Ativa sobre o ToggleMaster.
-
----
 
 ## 1. Identificação
 
@@ -15,8 +13,6 @@ Tech Challenge: Observabilidade e Resposta Ativa sobre o ToggleMaster.
 
 Projeto individual.
 
----
-
 ## 2. Links
 
 | Recurso | Link |
@@ -25,25 +21,21 @@ Projeto individual.
 | Repositório de GitOps | <https://github.com/JRRibeeiro/TechChalegger3-gitops> |
 | Vídeo de demonstração | <https://youtu.be/CUWHxNbKLSI> |
 
----
-
 ## 3. Contexto e objetivo
 
-Na Fase 3 o ToggleMaster passou a nascer inteiro como código: a infraestrutura em Terraform, o pipeline com DevSecOps e a entrega por GitOps com o ArgoCD. O ambiente subia e se mantinha sozinho, mas havia um ponto cego. Se um dos cinco microsserviços começasse a falhar, eu não tinha como saber onde, por que, nem desde quando. A descoberta dependeria de alguém reclamar.
+Na Fase 3 o ToggleMaster passou a ser criado inteiro por código: a infraestrutura em Terraform, o pipeline com DevSecOps e a entrega por GitOps com o ArgoCD. O ambiente subia sozinho, mas, se um dos cinco microsserviços começasse a falhar, eu não tinha como saber onde, por que nem desde quando. Só ia descobrir quando alguém reclamasse.
 
-A Fase 4 foi resolver isso em duas frentes. A primeira é enxergar o sistema por dentro: métricas, logs e traces dos cinco serviços, centralizados e correlacionados. A segunda é fazer o sistema reagir sozinho quando algo quebra: detectar a falha, avisar quem precisa saber e executar a correção sem esperar uma pessoa.
+A Fase 4 foi para resolver isso. Primeiro, enxergar o sistema por dentro, com métricas, logs e traces dos cinco serviços no mesmo lugar e ligados entre si. Depois, fazer o sistema reagir quando algo quebra: detectar a falha, avisar quem precisa saber e executar a correção sem esperar alguém.
 
 Os cinco microsserviços continuam os mesmos das fases anteriores, sem mudança de contrato:
 
-- **auth-service (Go)**: emite e valida as chaves de API
-- **flag-service (Python/Flask)**: cadastro das flags
-- **targeting-service (Python/Flask)**: regras de segmentação
-- **evaluation-service (Go)**: avalia a flag para cada usuário, usa cache no Redis e publica o evento na fila SQS
-- **analytics-service (Python)**: consome a fila e grava no DynamoDB
+- auth-service (Go): emite e valida as chaves de API
+- flag-service (Python/Flask): cadastro das flags
+- targeting-service (Python/Flask): regras de segmentação
+- evaluation-service (Go): avalia a flag para cada usuário, usa cache no Redis e publica o evento na fila SQS
+- analytics-service (Python): consome a fila e grava no DynamoDB
 
-Toda a camada nova entrou pelo mesmo caminho do resto da plataforma: Helm charts e manifestos versionados no repositório de GitOps, sincronizados pelo ArgoCD, sobre o cluster EKS criado pelo Terraform.
-
----
+Tudo o que entrou nesta fase seguiu o mesmo caminho do resto da plataforma: Helm charts e manifestos no repositório de GitOps, sincronizados pelo ArgoCD no cluster EKS criado pelo Terraform.
 
 ## 4. Evidências
 
@@ -99,11 +91,9 @@ Montei um dashboard próprio para a Fase 4 com quatro blocos: a saúde geral (ta
 
 *O incidente aberto automaticamente no PagerDuty pelo alerta do Grafana, com urgência alta, para o plantão do serviço togglemaster.*
 
----
-
 ## 5. Decisões técnicas
 
-### 5.1 OpenTelemetry como peça central
+### 5.1 Tudo passa pelo OpenTelemetry
 
 ![Arquitetura da Fase 4](../arquitetura-fase4.png)
 
@@ -112,13 +102,13 @@ Nenhum serviço fala direto com o Datadog, o Prometheus ou o Loki. Todos mandam 
 - **Gateway (Deployment)**: recebe por OTLP os traces e as métricas dos cinco serviços e os logs vindos do agente. A partir dos traces ele gera as métricas RED (taxa, erros e duração) com o connector spanmetrics, e depois entrega cada sinal no lugar certo: traces e métricas para o Datadog, métricas para o Prometheus e logs para o Loki e para o Datadog.
 - **Agente (DaemonSet)**: roda um pod por nó, lê os logs de todos os contêineres, acrescenta os metadados do Kubernetes e envia para o gateway.
 
-A instrumentação seguiu a linguagem de cada serviço. No Go (auth e evaluation) usei o SDK do OpenTelemetry com o middleware HTTP e criei spans manuais para Redis, PostgreSQL e SQS. A propagação de contexto, pelo cabeçalho traceparent nas chamadas HTTP e pelos atributos da mensagem na fila, é o que costura o trace de ponta a ponta, inclusive atravessando a fila até o analytics. No Python (flag, targeting e analytics) usei a instrumentação automática, que cobre o Flask, as chamadas HTTP, o PostgreSQL e o boto3. No analytics, a continuação do trace a partir da mensagem da fila precisou ser feita manualmente.
+A instrumentação seguiu a linguagem de cada serviço. No Go (auth e evaluation) usei o SDK do OpenTelemetry com o middleware HTTP e criei spans manuais para Redis, PostgreSQL e SQS. O que liga o trace de uma ponta a outra é a propagação de contexto: o cabeçalho traceparent nas chamadas HTTP e os atributos da mensagem na fila, que levam o trace até o analytics. No Python (flag, targeting e analytics) usei a instrumentação automática, que cobre o Flask, as chamadas HTTP, o PostgreSQL e o boto3. No analytics, a continuação do trace a partir da mensagem da fila precisou ser feita manualmente.
 
-Esse desenho tem uma consequência prática que eu considero a mais importante da fase: trocar o APM ou acrescentar um backend novo é mudança de configuração no gateway. O código dos serviços não sabe para onde a telemetria vai.
+Para mim, a consequência mais importante desse desenho é que trocar o APM ou acrescentar um backend novo vira mudança de configuração no gateway. O código dos serviços não sabe para onde a telemetria vai.
 
 ### 5.2 Datadog em vez de New Relic
 
-As duas opções estavam no enunciado. Escolhi o Datadog por dois motivos. O primeiro é a relevância de mercado: é uma das plataformas de observabilidade mais usadas hoje, e ter trabalhado com APM, Service Map e trace distribuído nele vale tanto aqui quanto fora da pós. O segundo é que ele recebe OpenTelemetry nativamente pelo exporter oficial do Collector, sem agente proprietário no caminho dos serviços, o que manteve o OTel como peça central como o enunciado pede.
+As duas opções estavam no enunciado e escolhi o Datadog. Ele é uma das plataformas de observabilidade mais usadas hoje, então ter trabalhado com APM, Service Map e trace distribuído nele vale tanto aqui quanto fora da pós. Além disso, ele recebe OpenTelemetry nativamente pelo exporter oficial do Collector, sem agente proprietário no caminho dos serviços, o que manteve o OTel no centro da arquitetura, como o enunciado pede.
 
 O lado negativo é o custo. O APM do Datadog é gratuito só durante o trial de 14 dias, enquanto o New Relic oferece 100 GB por mês de forma permanente. Como todo o roteamento está no Collector, essa limitação não prende o projeto: trocar para o New Relic seria mudar a configuração do gateway, e mais nada.
 
@@ -132,13 +122,11 @@ O alerta dispara quando a taxa de erros 5xx do auth-service passa de 5% durante 
 
 O self-healer é a automação de resposta. Ele recebe o webhook do Grafana e executa o equivalente a `kubectl rollout restart deployment/auth-service`. Como uma automação que reinicia serviços pode virar um risco, coloquei algumas travas: ele exige um token no webhook, só aceita reiniciar os cinco deployments do projeto, respeita um intervalo mínimo entre reinícios do mesmo serviço e roda com a permissão mínima no cluster, podendo apenas consultar e reiniciar esses deployments.
 
-Para demonstrar, o auth-service tem um modo de falha controlada que faz o /validate responder HTTP 500. Esse estado vive só na memória do pod, então o próprio restart feito pelo self-healer devolve o serviço ao normal. É isso que fecha o ciclo de detecção, notificação e correção sem ninguém intervir.
-
----
+Para demonstrar, o auth-service tem um modo de falha controlada que faz o /validate responder HTTP 500. Esse estado vive só na memória do pod, então o próprio restart feito pelo self-healer devolve o serviço ao normal, e o ciclo de detecção, notificação e correção se fecha sem ninguém intervir.
 
 ## 6. Problemas reais encontrados e corrigidos
 
-Boa parte do trabalho desta fase não foi instalar ferramenta, foi descobrir por que o sinal não batia com a realidade. Nenhum dos problemas abaixo aparecia como erro na tela. Tudo parecia funcionar.
+Instalar as ferramentas foi a parte mais simples. O que tomou tempo foi entender por que o sinal não batia com a realidade, já que nenhum dos problemas abaixo aparecia como erro na tela.
 
 ### 6.1 Um alerta que nunca ia disparar
 
@@ -170,7 +158,7 @@ Boa parte do trabalho desta fase não foi instalar ferramenta, foi descobrir por
 
 **Causa raiz:** foram dois problemas em sequência. O Ingress tem um rewrite que corta o prefixo `/evaluate` antes de repassar a requisição, então a chamada chegava no serviço como `/` e voltava 404. E, por baixo disso, a chave que o evaluation usa para chamar o flag e o targeting não estava cadastrada no auth. Se eu corrigisse só o caminho, a cadeia inteira passaria a responder 401 e o alerta dispararia sozinho.
 
-**Correção:** o mesmo Job do item anterior passou a cadastrar a chave de serviço do evaluation e a criar uma flag de demonstração com uma regra de 50%. Só depois disso o gerador de tráfego foi corrigido para usar o caminho `/evaluate/evaluate`. A ordem importa: dados primeiro, tráfego depois. A partir daí a cadeia completa passou a aparecer no Service Map e nos traces.
+**Correção:** o mesmo Job do item anterior passou a cadastrar a chave de serviço do evaluation e a criar uma flag de demonstração com uma regra de 50%. Só depois disso o gerador de tráfego foi corrigido para usar o caminho `/evaluate/evaluate`, porque precisava ser nessa ordem, primeiro os dados e depois o tráfego. A partir daí a cadeia completa passou a aparecer no Service Map e nos traces.
 
 ### 6.5 Painel de logs sem dados
 
@@ -188,8 +176,6 @@ Boa parte do trabalho desta fase não foi instalar ferramenta, foi descobrir por
 
 **Correção:** chave corrigida no `terraform.tfvars`, `terraform apply` para atualizar o secret e restart do gateway. O 403 sumiu e os traces começaram a chegar.
 
----
-
 ## 7. Onde está cada coisa
 
 | Requisito | Local |
@@ -204,8 +190,6 @@ Boa parte do trabalho desta fase não foi instalar ferramenta, foi descobrir por
 | Falha controlada e dados iniciais | `scripts/chaos-on-job.yaml`, `scripts/chaos-off-job.yaml` e `scripts/db-init-job.yaml` |
 | Diagrama de arquitetura | `docs/arquitetura-fase4.drawio` e `docs/arquitetura-fase4.png` |
 | Guia de execução e checklist | `docs/fase4/GUIA-FASE4.md` e `docs/fase4/CHECKLIST-VALIDACAO.md` |
-
----
 
 ## 8. Estado final
 

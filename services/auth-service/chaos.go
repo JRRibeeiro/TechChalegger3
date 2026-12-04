@@ -1,18 +1,5 @@
 package main
 
-// Injeção de falha controlada (chaos engineering), usada na demonstração do
-// self-healing da Fase 4.
-//
-// - Só existe quando a variável CHAOS_ENABLED=true está no deployment.
-// - Exige a MASTER_KEY, igual às rotas de administração.
-// - O estado fica apenas na memória do pod. O rollout restart feito pelo
-//   self-healing sobe pods novos e limpos, e é isso que encerra a falha.
-//
-// Uso:
-//   POST   /admin/chaos  {"error_rate": 1.0, "latency_ms": 0}   liga
-//   GET    /admin/chaos                                          consulta
-//   DELETE /admin/chaos                                          desliga
-
 import (
 	"crypto/rand"
 	"encoding/binary"
@@ -26,7 +13,7 @@ import (
 )
 
 type chaosState struct {
-	errorRatePermille atomic.Uint64 // 0 a 1000 (1000 = 100% de erro)
+	errorRatePermille atomic.Uint64
 	latencyMs         atomic.Int64
 }
 
@@ -47,7 +34,6 @@ func (c *chaosState) snapshot() chaosConfig {
 func (a *App) chaosHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		// só devolve o estado atual
 	case http.MethodPost:
 		var cfg chaosConfig
 		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
@@ -73,7 +59,6 @@ func (a *App) chaosHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(chaos.snapshot())
 }
 
-// chaosMiddleware aplica a falha configurada na rota de negócio (/validate).
 func chaosMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ms := chaos.latencyMs.Load(); ms > 0 {
@@ -91,11 +76,10 @@ func chaosMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// randomPermille sorteia de 0 a 999 usando crypto/rand.
 func randomPermille() uint64 {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return 1000 // sem aleatoriedade disponível, não injeta falha
+		return 1000
 	}
 	return binary.BigEndian.Uint64(b[:]) % 1000
 }

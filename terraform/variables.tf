@@ -29,7 +29,7 @@ variable "enable_nat_gateway" {
 }
 
 variable "cluster_version" {
-  description = "Versao do Kubernetes no EKS. A 1.31 da Fase 3 saiu do suporte padrao (custa 6x mais por hora) e perde o suporte estendido em 26/11/2026"
+  description = "Versao do Kubernetes no EKS. A 1.31 da Fase 3 ja estava no suporte estendido, que custa 6x mais por hora"
   type        = string
   default     = "1.35"
 }
@@ -56,7 +56,7 @@ variable "node_max_size" {
 }
 
 variable "services" {
-  description = "Os 5 microsservicos do ToggleMaster"
+  description = "Um repositorio no ECR para cada servico"
   type        = list(string)
   default = [
     "auth-service",
@@ -95,14 +95,6 @@ variable "argocd_chart_version" {
   type        = string
   default     = "10.9.6"
 }
-
-# ---------------------------------------------------------------------
-# Fase 4: chaves das ferramentas externas de observabilidade.
-#
-# Nenhuma delas tem valor padrao e nenhuma vai para o git: preencha em
-# terraform.tfvars (ignorado pelo .gitignore) a partir do exemplo
-# terraform.tfvars.example. O Terraform transforma em Secret no cluster.
-# ---------------------------------------------------------------------
 
 variable "datadog_api_key" {
   description = "API Key do Datadog (Organization Settings > API Keys). O OTel Collector usa no exporter datadog"

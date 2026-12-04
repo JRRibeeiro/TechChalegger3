@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Fase 4: gera o go.sum dos dois serviços Go depois da instrumentação com
-# OpenTelemetry. Rode UMA vez, antes do primeiro push desta fase.
-#
-# Usa o Go instalado, se existir; senão usa um container golang (Docker).
-#   bash scripts/go-mod-tidy.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

@@ -18,8 +18,6 @@ module "eks" {
   public_subnet_ids  = module.network.public_subnet_ids
   private_subnet_ids = module.network.private_subnet_ids
 
-  # Sem NAT nao ha rota de saida na subnet privada, entao os nos precisam
-  # da subnet publica para puxar imagem do ECR. Ligando o NAT, eles migram.
   nodes_in_private_subnets = var.enable_nat_gateway
 
   instance_type = var.node_instance_type
@@ -42,14 +40,6 @@ module "ecr" {
   source   = "./modules/ecr"
   services = var.services
 }
-
-# ---------------------------------------------------------------------
-# Configuracao das aplicacoes dentro do cluster.
-#
-# Tudo que e segredo ou endereco dinamico nasce aqui, no Terraform, e e
-# injetado direto no cluster. O repositorio de GitOps carrega apenas o
-# workload (Deployment, Service, Ingress, HPA) e nunca uma credencial.
-# ---------------------------------------------------------------------
 
 resource "kubernetes_namespace" "app" {
   metadata {
@@ -171,10 +161,6 @@ resource "kubernetes_config_map" "analytics" {
   }
 }
 
-# ---------------------------------------------------------------------
-# ArgoCD
-# ---------------------------------------------------------------------
-
 resource "helm_release" "argocd" {
   name             = "argocd"
   repository       = "https://argoproj.github.io/argo-helm"
@@ -185,8 +171,6 @@ resource "helm_release" "argocd" {
   wait             = true
   timeout          = 900
 
-  # Expor via LoadBalancer facilita a gravacao do video.
-  # Em ambiente real isso ficaria atras do Ingress com TLS.
   set {
     name  = "server.service.type"
     value = "LoadBalancer"
