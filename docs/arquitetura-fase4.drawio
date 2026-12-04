@@ -43,7 +43,7 @@
         <mxCell id="pushNote" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F2F2F2;strokeColor=#8C8C8C;fontSize=11;fontColor=#1F3864;align=left;spacingLeft=8;" value="push com a tag do commit (ex.: v1.0.0-a1b2c3d), login com a credencial do lab&#10;SBOM gerado a cada execução (CycloneDX)" vertex="1">
           <mxGeometry height="60" width="530" x="60" y="350" as="geometry" />
         </mxCell>
-        <mxCell id="ecrBox" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DFF2E4;strokeColor=#2E7D4F;fontColor=#154226;fontSize=12;" value="Amazon ECR (5 repositórios)" vertex="1">
+        <mxCell id="ecrBox" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DFF2E4;strokeColor=#2E7D4F;fontColor=#154226;fontSize=12;" value="Amazon ECR (6 repositórios)" vertex="1">
           <mxGeometry height="46" width="300" x="140" y="458" as="geometry" />
         </mxCell>
         <mxCell id="gitopsBox" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DFF2E4;strokeColor=#2E7D4F;fontColor=#154226;fontSize=11.5;" value="TechChalegger3-gitops&#10;só manifestos, tag reescrita pelo pipeline" vertex="1">
@@ -142,7 +142,7 @@
         <mxCell id="noteHop2" parent="1" style="text;html=1;align=left;verticalAlign=middle;fontSize=10;fontStyle=2;fontColor=#A64B1F;" value="na Fase 2 esse ajuste era refeito à mão a cada escala; aqui está na origem do node group" vertex="1">
           <mxGeometry height="16" width="580" x="675" y="590" as="geometry" />
         </mxCell>
-        <mxCell id="noteSummary" parent="1" style="text;html=1;align=left;verticalAlign=middle;fontSize=10.5;fontColor=#1F3864;" value="5 imagens no ECR, Secrets e ConfigMaps pelo Terraform, Metrics Server v0.7.2 para os HPA" vertex="1">
+        <mxCell id="noteSummary" parent="1" style="text;html=1;align=left;verticalAlign=middle;fontSize=10.5;fontColor=#1F3864;" value="6 imagens no ECR, Secrets e ConfigMaps pelo Terraform, Metrics Server v0.7.2 para os HPA" vertex="1">
           <mxGeometry height="18" width="580" x="675" y="628" as="geometry" />
         </mxCell>
         <mxCell id="footer" parent="1" style="text;html=1;align=center;verticalAlign=middle;fontSize=10;fontColor=#8C8C8C;" value="Continuação da Fase 2 (github.com/JRRibeeiro/TechChalegger2), no AWS Academy com a LabRole em todos os recursos IAM" vertex="1">
