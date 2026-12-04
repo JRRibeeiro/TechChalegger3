@@ -1,5 +1,3 @@
-# Workflow reutilizavel. Os 5 microsservicos chamam este mesmo arquivo,
-# mudando apenas o nome do servico e a linguagem.
 name: CI reutilizavel
 
 on:
@@ -26,9 +24,6 @@ env:
   WORKDIR: services/${{ inputs.service }}
 
 jobs:
-  # -------------------------------------------------------------------
-  # 1. Compila e roda teste unitario
-  # -------------------------------------------------------------------
   build:
     name: Build e teste
     runs-on: ubuntu-latest
@@ -63,9 +58,6 @@ jobs:
           python -m compileall .
           python -m pytest || echo "sem teste unitario neste servico"
 
-  # -------------------------------------------------------------------
-  # 2. Analise estatica de estilo
-  # -------------------------------------------------------------------
   lint:
     name: Linter
     runs-on: ubuntu-latest
@@ -100,17 +92,13 @@ jobs:
           pip install flake8
           flake8 . --select=E9,F63,F7,F82 --show-source --statistics
 
-  # -------------------------------------------------------------------
-  # 3. Seguranca. SCA olha as dependencias, SAST olha o codigo proprio.
-  #    Severidade CRITICA derruba o pipeline e nada segue adiante.
-  # -------------------------------------------------------------------
   security:
     name: SCA e SAST
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: SCA — vulnerabilidade nas dependencias (Trivy)
+      - name: SCA nas dependencias (Trivy)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -141,7 +129,7 @@ jobs:
           go-version: '1.24'
           cache-dependency-path: ${{ env.WORKDIR }}/go.sum
 
-      - name: SAST — gosec
+      - name: SAST com gosec
         if: inputs.language == 'go'
         working-directory: ${{ env.WORKDIR }}
         run: |
@@ -154,16 +142,13 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: SAST — bandit
+      - name: SAST com bandit
         if: inputs.language == 'python'
         working-directory: ${{ env.WORKDIR }}
         run: |
           pip install bandit
           bandit -r . -lll -ii
 
-  # -------------------------------------------------------------------
-  # 4. Imagem. So roda se os tres anteriores passaram.
-  # -------------------------------------------------------------------
   image:
     name: Build, scan e push da imagem
     needs: [build, lint, security]
@@ -212,10 +197,6 @@ jobs:
           docker push "$IMG"
           echo "imagem publicada: $IMG"
 
-  # -------------------------------------------------------------------
-  # 5. GitOps. O pipeline nao faz deploy: ele so escreve a tag nova no
-  #    repositorio de manifestos. Quem aplica no cluster e o ArgoCD.
-  # -------------------------------------------------------------------
   gitops:
     name: Atualizar repositorio de GitOps
     needs: image
